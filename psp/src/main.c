@@ -32,11 +32,20 @@ static unsigned int __attribute__((aligned(64))) guList[16384];
 static uint16_t __attribute__((aligned(64))) baseTexture[TEX_PIXELS];
 static uint16_t __attribute__((aligned(64))) frameTexture[TEX_PIXELS];
 
+/*
+ * Keep this structure tightly packed. sceGuDrawArray derives its vertex
+ * stride from the GU_TEXTURE_32BITF, GU_COLOR_8888 and GU_VERTEX_32BITF flags:
+ * 8 + 4 + 12 = 24 bytes. Aligning the STRUCT TYPE to 16 bytes silently pads
+ * sizeof(struct Vertex) to 32, so the GE reads the second sprite vertex from
+ * the wrong address and the entire title sprite can disappear. Align only the
+ * array base below, not each vertex.
+ */
 struct Vertex {
     float u, v;
     unsigned int color;
     float x, y, z;
-} __attribute__((aligned(16)));
+};
+typedef char Vertex_must_match_GU_stride[(sizeof(struct Vertex) == 24) ? 1 : -1];
 
 static const struct Vertex quad[2] __attribute__((aligned(64))) = {
     { 0.0f, 0.0f, 0xffffffff, 0.0f, 0.0f, 0.0f },
