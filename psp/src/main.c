@@ -1,9 +1,10 @@
 /*
- * Princess Maker 2 PSP-native port prototype: title/menu shell only.
+ * Princess Maker 2 PSP-native port prototype.
  *
- * It does not execute or link the original DOS/PC-9801 game. It reads TITLE3L/R
- * directly from data/OP.LBX, converts the PT1 bitplanes to RGB565 on first run,
- * and caches the texture under data_psp/ for subsequent launches.
+ * The application loads its title artwork from data/OP.LBX and caches the
+ * PSP-ready RGB565 texture in data_psp/. The current native gameplay slice
+ * initializes the opening state and runs the source-referenced housework job
+ * for one ten-day schedule period; it does not execute the legacy executable.
  */
 #include <pspkernel.h>
 #include <pspdisplay.h>
@@ -16,6 +17,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "game.h"
 
 PSP_MODULE_INFO("PM2 Native Port", 0, 1, 0);
 PSP_MAIN_THREAD_ATTR(THREAD_ATTR_USER | THREAD_ATTR_VFPU);
@@ -76,7 +78,7 @@ static const struct Vertex quad[2] __attribute__((aligned(64))) = {
 };
 
 /* 5x7 uppercase bitmap font. Each row uses the low five bits, MSB first. */
-static const unsigned char font_rows[30][7] = {
+static const unsigned char font_rows[40][7] = {
     {14,17,17,31,17,17,17}, {30,17,17,30,17,17,30}, {14,17,16,16,16,17,14},
     {30,17,17,17,17,17,30}, {31,16,16,30,16,16,31}, {31,16,16,30,16,16,16},
     {14,17,16,23,17,17,15}, {17,17,17,31,17,17,17}, {14,4,4,4,4,4,14},
@@ -86,7 +88,11 @@ static const unsigned char font_rows[30][7] = {
     {15,16,16,14,1,1,30}, {31,4,4,4,4,4,4}, {17,17,17,17,17,17,14},
     {17,17,17,17,17,10,4}, {17,17,17,21,21,21,10}, {17,17,10,4,10,17,17},
     {17,17,10,4,4,4,4}, {31,1,2,4,8,16,31},
-    {0,4,4,0,4,4,0}, {1,1,2,4,8,16,16}, {0,0,0,31,0,0,0}, {0,0,0,0,0,0,0}
+    {0,4,4,0,4,4,0}, {1,1,2,4,8,16,16}, {0,0,0,31,0,0,0}, {0,0,0,0,0,0,0},
+    {14,17,19,21,25,17,14}, {4,12,4,4,4,4,14}, {14,17,1,2,4,8,31},
+    {30,1,1,14,1,1,30}, {2,6,10,18,31,2,2}, {31,16,16,30,1,1,30},
+    {14,16,16,30,17,17,14}, {31,1,2,4,8,8,8}, {14,17,17,14,17,17,14},
+    {14,17,17,15,1,1,14}
 };
 
 static int exit_callback(int arg1, int arg2, void *common) {
@@ -123,6 +129,7 @@ static int glyph_index(char c) {
     if (c == ':') return 26;
     if (c == '/') return 27;
     if (c == '-') return 28;
+    if (c >= '0' && c <= '9') return 30 + c - '0';
     return 29;
 }
 
@@ -589,6 +596,24 @@ static void initialize_gu(void) {
     sceGuDisplay(GU_TRUE);
 }
 
+static void present_frame_texture(void) {
+    sceKernelDcacheWritebackRange(frameTexture, sizeof(frameTexture));
+    sceGuStart(GU_DIRECT, guList);
+    sceGuTexMode(GU_PSM_5650, 0, 0, 0);
+    sceGuTexImage(0, TEX_W, TEX_H, TEX_W, frameTexture);
+    sceGuTexFunc(GU_TFX_REPLACE, GU_TCC_RGB);
+    sceGuTexFilter(GU_NEAREST, GU_NEAREST);
+    sceGuEnable(GU_TEXTURE_2D);
+    sceGuColor(0xffffffff);
+    sceGuDrawArray(GU_SPRITES,
+                   GU_TEXTURE_32BITF | GU_COLOR_8888 | GU_VERTEX_32BITF | GU_TRANSFORM_2D,
+                   2, NULL, quad);
+    sceGuFinish();
+    sceGuSync(GU_SYNC_FINISH, GU_SYNC_WHAT_DONE);
+    sceDisplayWaitVblankStart();
+    sceGuSwapBuffers();
+}
+
 static void render_frame(int selected, const char *status, int asset_ok, int app_dir_ok) {
     const uint16_t whiteblue = rgb565(223, 239, 255);
     const uint16_t palegray = rgb565(203, 203, 203);
@@ -613,21 +638,141 @@ static void render_frame(int selected, const char *status, int asset_ok, int app
         draw_centered(136, asset_error_detail, palegray);
     }
 
-    sceKernelDcacheWritebackRange(frameTexture, sizeof(frameTexture));
-    sceGuStart(GU_DIRECT, guList);
-    sceGuTexMode(GU_PSM_5650, 0, 0, 0);
-    sceGuTexImage(0, TEX_W, TEX_H, TEX_W, frameTexture);
-    sceGuTexFunc(GU_TFX_REPLACE, GU_TCC_RGB);
-    sceGuTexFilter(GU_NEAREST, GU_NEAREST);
-    sceGuEnable(GU_TEXTURE_2D);
-    sceGuColor(0xffffffff);
-    sceGuDrawArray(GU_SPRITES,
-                   GU_TEXTURE_32BITF | GU_COLOR_8888 | GU_VERTEX_32BITF | GU_TRANSFORM_2D,
-                   2, NULL, quad);
-    sceGuFinish();
-    sceGuSync(GU_SYNC_FINISH, GU_SYNC_WHAT_DONE);
-    sceDisplayWaitVblankStart();
-    sceGuSwapBuffers();
+    present_frame_texture();
+}
+
+static void fill_rect(int x, int y, int w, int h, uint16_t color) {
+    int row, col;
+    if (w <= 0 || h <= 0) return;
+    for (row = 0; row < h; ++row)
+        for (col = 0; col < w; ++col)
+            put_pixel(x + col, y + row, color);
+}
+
+static void clear_game_frame(uint16_t color) {
+    int y, x;
+    for (y = 0; y < SCREEN_H; ++y)
+        for (x = 0; x < SCREEN_W; ++x)
+            frameTexture[y * TEX_W + x] = color;
+}
+
+enum AppScreen {
+    APP_TITLE = 0,
+    APP_SCHEDULE,
+    APP_WORK_MENU,
+    APP_ACTIVITY_RESULT
+};
+
+static void render_game_screen(enum AppScreen screen, int selected,
+                               const PM2GameState *game, const char *message) {
+    const uint16_t background = rgb565(14, 23, 44);
+    const uint16_t header = rgb565(32, 56, 88);
+    const uint16_t panel = rgb565(25, 39, 63);
+    const uint16_t panel_alt = rgb565(31, 48, 73);
+    const uint16_t white = rgb565(230, 238, 247);
+    const uint16_t muted = rgb565(165, 185, 207);
+    const uint16_t accent = rgb565(250, 218, 137);
+    char text[48];
+    PM2Date period_start, period_end;
+    int i;
+
+    clear_game_frame(background);
+    fill_rect(0, 0, SCREEN_W, 24, header);
+    draw_centered(8, "PRINCESS MAKER 2", white);
+
+    if (game == NULL) {
+        draw_centered(120, "GAME STATE ERROR", white);
+        present_frame_texture();
+        return;
+    }
+
+    fill_rect(8, 31, 464, 43, panel);
+    snprintf(text, sizeof(text), "DATE %04u/%02u/%02u",
+             game->current_date.year, game->current_date.month, game->current_date.day);
+    draw_text(18, 39, text, white);
+    snprintf(text, sizeof(text), "AGE %u", game->age);
+    draw_text(18, 55, text, muted);
+    snprintf(text, sizeof(text), "GOLD %d", game->gold);
+    draw_text(122, 55, text, accent);
+    snprintf(text, sizeof(text), "STRESS %d", game->stress);
+    draw_text(242, 55, text, muted);
+
+    fill_rect(8, 81, 464, 55, panel_alt);
+    draw_text(18, 88, "STAMINA", muted);
+    snprintf(text, sizeof(text), "%d", game->stamina);
+    draw_text(18, 101, text, white);
+    draw_text(85, 88, "STRENGTH", muted);
+    snprintf(text, sizeof(text), "%d", game->strength);
+    draw_text(85, 101, text, white);
+    draw_text(160, 88, "INTELLIGENCE", muted);
+    snprintf(text, sizeof(text), "%d", game->intelligence);
+    draw_text(160, 101, text, white);
+    draw_text(278, 88, "SENSITIVITY", muted);
+    snprintf(text, sizeof(text), "%d", game->sensitivity);
+    draw_text(278, 101, text, white);
+    draw_text(365, 88, "TEMPER", muted);
+    snprintf(text, sizeof(text), "%d", game->temperament);
+    draw_text(365, 101, text, white);
+    draw_text(18, 117, "COOK", muted);
+    snprintf(text, sizeof(text), "%d", game->cooking);
+    draw_text(55, 117, text, white);
+    draw_text(104, 117, "CLEAN", muted);
+    snprintf(text, sizeof(text), "%d", game->cleaning);
+    draw_text(152, 117, text, white);
+    draw_text(210, 117, "FATHER", muted);
+    snprintf(text, sizeof(text), "%d", game->father_relation);
+    draw_text(258, 117, text, white);
+
+    if (!pm2_game_get_period(game, &period_start, &period_end)) {
+        draw_centered(155, "NO SCHEDULE PERIOD", white);
+        present_frame_texture();
+        return;
+    }
+
+    if (screen == APP_SCHEDULE) {
+        static const char *options[4] = { "TRAINING", "WORK", "ADVENTURE", "REST" };
+        snprintf(text, sizeof(text), "NEXT PERIOD %02u-%02u",
+                 period_start.day, period_end.day);
+        draw_centered(145, text, accent);
+        draw_centered(157, "CHOOSE AN ACTIVITY", muted);
+        for (i = 0; i < 4; ++i) {
+            int y = 171 + i * 18;
+            if (i == selected) draw_rect_outline(132, y - 2, 216, 12, accent);
+            draw_centered(y, options[i], white);
+        }
+        if (message != NULL && message[0]) draw_centered(245, message, accent);
+        else draw_centered(245, "WORK IS IMPLEMENTED: HOUSEWORK", muted);
+        draw_centered(259, "X SELECT  O QUIT", muted);
+    } else if (screen == APP_WORK_MENU) {
+        draw_centered(148, "WORK SCHEDULE", accent);
+        draw_centered(163, "SELECT A JOB", muted);
+        if (selected == 0) draw_rect_outline(112, 183, 256, 13, accent);
+        draw_centered(186, "HELP AT HOME", white);
+        if (selected == 1) draw_rect_outline(112, 207, 256, 13, accent);
+        draw_centered(210, "BACK", white);
+        draw_centered(246, "X SELECT  O QUIT", muted);
+    } else if (screen == APP_ACTIVITY_RESULT) {
+        snprintf(text, sizeof(text), "PERIOD %02u-%02u",
+                 game->last_period_start.day, game->last_period_end.day);
+        draw_centered(145, "HOUSEWORK RESULTS", accent);
+        draw_centered(160, text, white);
+        snprintf(text, sizeof(text), "WORK DAYS %u", game->last_work_days);
+        draw_text(68, 181, text, white);
+        snprintf(text, sizeof(text), "SUCCESS DAYS %u", game->last_success_days);
+        draw_text(250, 181, text, white);
+        snprintf(text, sizeof(text), "STRESS %d", game->stress);
+        draw_text(68, 198, text, muted);
+        snprintf(text, sizeof(text), "SENSITIVITY %d", game->sensitivity);
+        draw_text(250, 198, text, muted);
+        snprintf(text, sizeof(text), "GOLD %d", game->gold);
+        draw_centered(216, text, accent);
+        snprintf(text, sizeof(text), "NEXT %04u/%02u/%02u", game->current_date.year,
+                 game->current_date.month, game->current_date.day);
+        draw_centered(231, text, white);
+        draw_centered(258, "X NEXT PERIOD  O QUIT", muted);
+    }
+
+    present_frame_texture();
 }
 
 int main(int argc, char *argv[]) {
@@ -640,9 +785,14 @@ int main(int argc, char *argv[]) {
     sceCtrlSetSamplingCycle(0);
     sceCtrlSetSamplingMode(PSP_CTRL_MODE_DIGITAL);
 
-    int selected = 0;
+    enum AppScreen screen = APP_TITLE;
+    PM2GameState game;
+    int title_selected = 0;
+    int schedule_selected = 1; /* Work is the first implemented schedule category. */
+    int work_selected = 0;
     unsigned int previous_buttons = 0;
     char status[48] = "";
+
     for (;;) {
         SceCtrlData pad;
         sceCtrlPeekBufferPositive(&pad, 1);
@@ -651,16 +801,77 @@ int main(int argc, char *argv[]) {
 
         if (pressed & PSP_CTRL_CIRCLE) sceKernelExitGame();
         if (asset_ok) {
-            if (pressed & PSP_CTRL_UP) { selected = (selected + 2) % 3; status[0] = '\0'; }
-            if (pressed & PSP_CTRL_DOWN) { selected = (selected + 1) % 3; status[0] = '\0'; }
-            if (pressed & PSP_CTRL_CROSS) {
-                if (selected == 0) strncpy(status, "GAMEPLAY NOT IMPLEMENTED YET", sizeof(status) - 1);
-                else if (selected == 1) strncpy(status, "SAVE/LOAD NOT IMPLEMENTED", sizeof(status) - 1);
-                else sceKernelExitGame();
-                status[sizeof(status) - 1] = '\0';
+            if (screen == APP_TITLE) {
+                if (pressed & PSP_CTRL_UP) {
+                    title_selected = (title_selected + 2) % 3;
+                    status[0] = '\0';
+                }
+                if (pressed & PSP_CTRL_DOWN) {
+                    title_selected = (title_selected + 1) % 3;
+                    status[0] = '\0';
+                }
+                if (pressed & PSP_CTRL_CROSS) {
+                    if (title_selected == 0) {
+                        pm2_game_new(&game, (uint32_t)sceKernelGetSystemTimeLow());
+                        screen = APP_SCHEDULE;
+                        schedule_selected = 1;
+                        status[0] = '\0';
+                    } else if (title_selected == 1) {
+                        strncpy(status, "SAVE/LOAD NOT IMPLEMENTED", sizeof(status) - 1);
+                        status[sizeof(status) - 1] = '\0';
+                    } else {
+                        sceKernelExitGame();
+                    }
+                }
+                render_frame(title_selected, status, asset_ok, app_dir_ok);
+            } else if (screen == APP_SCHEDULE) {
+                if (pressed & PSP_CTRL_UP) {
+                    schedule_selected = (schedule_selected + 3) % 4;
+                    status[0] = '\0';
+                }
+                if (pressed & PSP_CTRL_DOWN) {
+                    schedule_selected = (schedule_selected + 1) % 4;
+                    status[0] = '\0';
+                }
+                if (pressed & PSP_CTRL_CROSS) {
+                    if (schedule_selected == 1) {
+                        screen = APP_WORK_MENU;
+                        work_selected = 0;
+                        status[0] = '\0';
+                    } else {
+                        strncpy(status, "ACTIVITY NOT IMPLEMENTED", sizeof(status) - 1);
+                        status[sizeof(status) - 1] = '\0';
+                    }
+                }
+                render_game_screen(screen, schedule_selected, &game, status);
+            } else if (screen == APP_WORK_MENU) {
+                if (pressed & PSP_CTRL_UP) work_selected = (work_selected + 1) % 2;
+                if (pressed & PSP_CTRL_DOWN) work_selected = (work_selected + 1) % 2;
+                if (pressed & PSP_CTRL_CROSS) {
+                    if (work_selected == 0) {
+                        if (pm2_game_run_housework_period(&game)) {
+                            screen = APP_ACTIVITY_RESULT;
+                            status[0] = '\0';
+                        } else {
+                            strncpy(status, "SCHEDULE ERROR", sizeof(status) - 1);
+                            status[sizeof(status) - 1] = '\0';
+                        }
+                    } else {
+                        screen = APP_SCHEDULE;
+                        status[0] = '\0';
+                    }
+                }
+                render_game_screen(screen, work_selected, &game, status);
+            } else if (screen == APP_ACTIVITY_RESULT) {
+                if (pressed & PSP_CTRL_CROSS) {
+                    screen = APP_SCHEDULE;
+                    status[0] = '\0';
+                }
+                render_game_screen(screen, 0, &game, status);
             }
+        } else {
+            render_frame(title_selected, status, asset_ok, app_dir_ok);
         }
-        render_frame(selected, status, asset_ok, app_dir_ok);
     }
     return 0;
 }

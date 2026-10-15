@@ -34,6 +34,12 @@ jobs:
           python -m unittest discover -s tests -p 'test_pt1.py' -v
           python -m unittest discover -s tests -p 'test_script_unwrap.py' -v
 
+      - name: Compile and run native gameplay core tests
+        run: |
+          cc -std=c99 -Wall -Wextra -Werror -I psp/src \
+            psp/src/game.c tests/game_core_test.c -o /tmp/pm2-game-core-test
+          /tmp/pm2-game-core-test
+
   psp-build:
     name: Build native PSP EBOOT
     runs-on: ubuntu-latest
