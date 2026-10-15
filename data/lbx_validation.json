@@ -1,0 +1,593 @@
+{
+  "summary": {
+    "libraries_found": 57,
+    "libraries_validated": 57,
+    "member_count": 1204,
+    "extension_counts": {
+      ".ATR": 6,
+      ".BNK": 40,
+      ".COM": 4,
+      ".EFC": 1,
+      ".M": 38,
+      ".MAP": 6,
+      ".MMD": 78,
+      ".PT1": 771,
+      ".TXT": 260
+    },
+    "member_bytes_total": 11415378,
+    "errors": [],
+    "format_rule": "last 6 bytes: uint16le member_count, uint32le payload_end; preceding member_count*20 bytes are (name[12], offset u32le, length u32le). Payload segments are contiguous in directory order and end at payload_end."
+  },
+  "libraries": [
+    {
+      "library": "B0.LBX",
+      "library_bytes": 335290,
+      "members": 23,
+      "payload_end": 334824,
+      "directory_bytes": 460,
+      "payload_member_size_sum": 334824,
+      "library_sha256": "c913045a79be2be7f9dcedf89027b1d54575e7bf46781fd49d7275703c30ae19",
+      "validation": "PASS"
+    },
+    {
+      "library": "C0.LBX",
+      "library_bytes": 114474,
+      "members": 9,
+      "payload_end": 114288,
+      "directory_bytes": 180,
+      "payload_member_size_sum": 114288,
+      "library_sha256": "4b7ba59ba72788b18544a0da12ebbcb05a237f325fadb7fd0cb3323eaf0479a5",
+      "validation": "PASS"
+    },
+    {
+      "library": "D2.LBX",
+      "library_bytes": 707010,
+      "members": 63,
+      "payload_end": 705744,
+      "directory_bytes": 1260,
+      "payload_member_size_sum": 705744,
+      "library_sha256": "e9df513f429eb6a9a03f34137d2d4553218ef059e3d1532886c96b35a57fb3fe",
+      "validation": "PASS"
+    },
+    {
+      "library": "DR.LBX",
+      "library_bytes": 441950,
+      "members": 38,
+      "payload_end": 441184,
+      "directory_bytes": 760,
+      "payload_member_size_sum": 441184,
+      "library_sha256": "3beaea56af8ba89aab3747e1a29c86108069649a6706004cdc8f10cd54e607ad",
+      "validation": "PASS"
+    },
+    {
+      "library": "E0.LBX",
+      "library_bytes": 435770,
+      "members": 35,
+      "payload_end": 435064,
+      "directory_bytes": 700,
+      "payload_member_size_sum": 435064,
+      "library_sha256": "3eda57abfca4b56a486027670956ec80618a93990aab3e199306f02d40dc0e9f",
+      "validation": "PASS"
+    },
+    {
+      "library": "E1.LBX",
+      "library_bytes": 64356,
+      "members": 6,
+      "payload_end": 64230,
+      "directory_bytes": 120,
+      "payload_member_size_sum": 64230,
+      "library_sha256": "694454613a14a2ab2371fbae08ffce0cad3fac7995bc1c7fb8a441397843453d",
+      "validation": "PASS"
+    },
+    {
+      "library": "EN.LBX",
+      "library_bytes": 282258,
+      "members": 23,
+      "payload_end": 281792,
+      "directory_bytes": 460,
+      "payload_member_size_sum": 281792,
+      "library_sha256": "49f45de6fd52888a7faf36e355af52a4d2728a6b84a1ae5ca522e7879f49e091",
+      "validation": "PASS"
+    },
+    {
+      "library": "FA.LBX",
+      "library_bytes": 140570,
+      "members": 38,
+      "payload_end": 139804,
+      "directory_bytes": 760,
+      "payload_member_size_sum": 139804,
+      "library_sha256": "6b4532a63e5f3a62b4e460140f218fcadfa6430f46eaba3507bb8bc663a64243",
+      "validation": "PASS"
+    },
+    {
+      "library": "FC.LBX",
+      "library_bytes": 61294,
+      "members": 15,
+      "payload_end": 60988,
+      "directory_bytes": 300,
+      "payload_member_size_sum": 60988,
+      "library_sha256": "e7aa683bd50cfe633610d8e032fdd83ce56e872afa268e68cc3d95edff3a3be9",
+      "validation": "PASS"
+    },
+    {
+      "library": "FE.LBX",
+      "library_bytes": 21986,
+      "members": 6,
+      "payload_end": 21860,
+      "directory_bytes": 120,
+      "payload_member_size_sum": 21860,
+      "library_sha256": "3a4a1b3d5538c32b43683b6c25718e1fe4cdfc29794a2e44e2bfa2aa1da96574",
+      "validation": "PASS"
+    },
+    {
+      "library": "FG.LBX",
+      "library_bytes": 59076,
+      "members": 10,
+      "payload_end": 58870,
+      "directory_bytes": 200,
+      "payload_member_size_sum": 58870,
+      "library_sha256": "c9f6f14463b1367c9c1470b9a50ef34c2a22680f141fb2444bbb64e54624f601",
+      "validation": "PASS"
+    },
+    {
+      "library": "FO.LBX",
+      "library_bytes": 73802,
+      "members": 13,
+      "payload_end": 73536,
+      "directory_bytes": 260,
+      "payload_member_size_sum": 73536,
+      "library_sha256": "23e07c7666bff280caa88559dfca7ae489773c669f1ea283658d81e075ff57bc",
+      "validation": "PASS"
+    },
+    {
+      "library": "FP.LBX",
+      "library_bytes": 202404,
+      "members": 47,
+      "payload_end": 201458,
+      "directory_bytes": 940,
+      "payload_member_size_sum": 201458,
+      "library_sha256": "cda16c6ac9c799674e925db3efb4d6a43ab469e468d4cda1f049114ac0932a20",
+      "validation": "PASS"
+    },
+    {
+      "library": "FQ.LBX",
+      "library_bytes": 44866,
+      "members": 12,
+      "payload_end": 44620,
+      "directory_bytes": 240,
+      "payload_member_size_sum": 44620,
+      "library_sha256": "acb792ce8ca7e933fcc366a86d2b8f96d1ae4aa70e63a204e088c269f66298d6",
+      "validation": "PASS"
+    },
+    {
+      "library": "FR.LBX",
+      "library_bytes": 79542,
+      "members": 9,
+      "payload_end": 79356,
+      "directory_bytes": 180,
+      "payload_member_size_sum": 79356,
+      "library_sha256": "47701de5aa7cdec3dadd4cc35d34f5d0a3c5fb573058be848be43975c7d1ed5c",
+      "validation": "PASS"
+    },
+    {
+      "library": "FR2.LBX",
+      "library_bytes": 99818,
+      "members": 7,
+      "payload_end": 99672,
+      "directory_bytes": 140,
+      "payload_member_size_sum": 99672,
+      "library_sha256": "e8b79553da8a0aecf5aa9e5ce842b046659d2ce664626a427a2ffc33b92b0b60",
+      "validation": "PASS"
+    },
+    {
+      "library": "FR3.LBX",
+      "library_bytes": 35620,
+      "members": 4,
+      "payload_end": 35534,
+      "directory_bytes": 80,
+      "payload_member_size_sum": 35534,
+      "library_sha256": "b1613f3d4a28d7d0929af0723a18f922b29c7d98e4e44d060a33c5e8b7f2e468",
+      "validation": "PASS"
+    },
+    {
+      "library": "FR4.LBX",
+      "library_bytes": 145594,
+      "members": 4,
+      "payload_end": 145508,
+      "directory_bytes": 80,
+      "payload_member_size_sum": 145508,
+      "library_sha256": "57148fcb09fe06cd224c5d7ccec84670ab5a36b779e483bf4ebc72f298e16899",
+      "validation": "PASS"
+    },
+    {
+      "library": "FR5.LBX",
+      "library_bytes": 31574,
+      "members": 3,
+      "payload_end": 31508,
+      "directory_bytes": 60,
+      "payload_member_size_sum": 31508,
+      "library_sha256": "3405ed49d5d01ede8053d2b147758800347830e3f796d6debdc7a1e0e76d7cb5",
+      "validation": "PASS"
+    },
+    {
+      "library": "FS.LBX",
+      "library_bytes": 98286,
+      "members": 23,
+      "payload_end": 97820,
+      "directory_bytes": 460,
+      "payload_member_size_sum": 97820,
+      "library_sha256": "80814bef031ebb9a522538b581dcee779e4487ebfb53acd9c9f08071789e5f38",
+      "validation": "PASS"
+    },
+    {
+      "library": "FT.LBX",
+      "library_bytes": 39764,
+      "members": 10,
+      "payload_end": 39558,
+      "directory_bytes": 200,
+      "payload_member_size_sum": 39558,
+      "library_sha256": "1aa8943b9899a76ac905f61cbb347736c70766e75d6faacc804a8ab08cd781ba",
+      "validation": "PASS"
+    },
+    {
+      "library": "FV.LBX",
+      "library_bytes": 85040,
+      "members": 19,
+      "payload_end": 84654,
+      "directory_bytes": 380,
+      "payload_member_size_sum": 84654,
+      "library_sha256": "3b5b94d0f59a072c149b95d5e26adfa1dc6f2843bce5c8c48450ab5c37b9c65e",
+      "validation": "PASS"
+    },
+    {
+      "library": "FW.LBX",
+      "library_bytes": 54632,
+      "members": 14,
+      "payload_end": 54346,
+      "directory_bytes": 280,
+      "payload_member_size_sum": 54346,
+      "library_sha256": "9362d8635b24788336194fe182a6eb68ea884eb12fdfd1fd7cabe8b2dac8d0fc",
+      "validation": "PASS"
+    },
+    {
+      "library": "FX.LBX",
+      "library_bytes": 32340,
+      "members": 20,
+      "payload_end": 31934,
+      "directory_bytes": 400,
+      "payload_member_size_sum": 31934,
+      "library_sha256": "5ec9152a95e5b0b15f8a4ade870d8cec0466cd8bc2e12fffee70204154dc7ee4",
+      "validation": "PASS"
+    },
+    {
+      "library": "G0.LBX",
+      "library_bytes": 134608,
+      "members": 6,
+      "payload_end": 134482,
+      "directory_bytes": 120,
+      "payload_member_size_sum": 134482,
+      "library_sha256": "d6f0f12315ea5854a52e33a34b36bb65ab55df7da8895564ebd9d6a9ed2a1b9b",
+      "validation": "PASS"
+    },
+    {
+      "library": "G2.LBX",
+      "library_bytes": 118408,
+      "members": 27,
+      "payload_end": 117862,
+      "directory_bytes": 540,
+      "payload_member_size_sum": 117862,
+      "library_sha256": "36298e3360f0eb331c7c0a0c7103196b42b02c76ef03e91c892461d754609113",
+      "validation": "PASS"
+    },
+    {
+      "library": "GI.LBX",
+      "library_bytes": 165688,
+      "members": 35,
+      "payload_end": 164982,
+      "directory_bytes": 700,
+      "payload_member_size_sum": 164982,
+      "library_sha256": "2f66a905b521a57c173ea7b4b72ab15318e94980943f0e976f0fb398db477ffb",
+      "validation": "PASS"
+    },
+    {
+      "library": "J0.LBX",
+      "library_bytes": 696178,
+      "members": 31,
+      "payload_end": 695552,
+      "directory_bytes": 620,
+      "payload_member_size_sum": 695552,
+      "library_sha256": "dd2e1baf49d280105605a49992df78b540eb4a274a1c07f4d119785bf5301ac6",
+      "validation": "PASS"
+    },
+    {
+      "library": "M0.LBX",
+      "library_bytes": 327870,
+      "members": 21,
+      "payload_end": 327444,
+      "directory_bytes": 420,
+      "payload_member_size_sum": 327444,
+      "library_sha256": "fa2e43bfbbf8a883a731a207fd07267989b09218da2d3b35aefeacd5ba5e19dc",
+      "validation": "PASS"
+    },
+    {
+      "library": "M2.LBX",
+      "library_bytes": 82592,
+      "members": 7,
+      "payload_end": 82446,
+      "directory_bytes": 140,
+      "payload_member_size_sum": 82446,
+      "library_sha256": "a17c5620107780b946c2b0fd236b02644f4eaca4b797ccd9c65c8a89b4170553",
+      "validation": "PASS"
+    },
+    {
+      "library": "MB.LBX",
+      "library_bytes": 14533,
+      "members": 21,
+      "payload_end": 14107,
+      "directory_bytes": 420,
+      "payload_member_size_sum": 14107,
+      "library_sha256": "8f02179a3f5893987367212b11595e593449c69dc07ebb8b59c42c169b96c984",
+      "validation": "PASS"
+    },
+    {
+      "library": "MG.LBX",
+      "library_bytes": 218020,
+      "members": 32,
+      "payload_end": 217374,
+      "directory_bytes": 640,
+      "payload_member_size_sum": 217374,
+      "library_sha256": "59c8e24ad97a77f78d96699cd91bdf05ece9c5a8cfb0a939f129694f67a7c5a2",
+      "validation": "PASS"
+    },
+    {
+      "library": "MM.LBX",
+      "library_bytes": 178093,
+      "members": 32,
+      "payload_end": 177447,
+      "directory_bytes": 640,
+      "payload_member_size_sum": 177447,
+      "library_sha256": "0ef72d8ead2cbfb3c2f317609c1344b1a874a76ba8820a396a1cb555e84af7b0",
+      "validation": "PASS"
+    },
+    {
+      "library": "MP.LBX",
+      "library_bytes": 99750,
+      "members": 31,
+      "payload_end": 99124,
+      "directory_bytes": 620,
+      "payload_member_size_sum": 99124,
+      "library_sha256": "7815c0d6de6da04b76a33bf93d90713ac94b0e450ca687c921bcddb6cbe5c9b8",
+      "validation": "PASS"
+    },
+    {
+      "library": "OP.LBX",
+      "library_bytes": 385100,
+      "members": 26,
+      "payload_end": 384574,
+      "directory_bytes": 520,
+      "payload_member_size_sum": 384574,
+      "library_sha256": "eeec14af756b8c812e4628b34eb6cf61758fd21a8cd2069622f2403f7faa68eb",
+      "validation": "PASS"
+    },
+    {
+      "library": "P0.LBX",
+      "library_bytes": 19004,
+      "members": 6,
+      "payload_end": 18878,
+      "directory_bytes": 120,
+      "payload_member_size_sum": 18878,
+      "library_sha256": "5a5ee9f2f117c2a029f4a65670b295fefdcbe37aa543265fff50d946130cf2ff",
+      "validation": "PASS"
+    },
+    {
+      "library": "ROOT.LBX",
+      "library_bytes": 95066,
+      "members": 8,
+      "payload_end": 94900,
+      "directory_bytes": 160,
+      "payload_member_size_sum": 94900,
+      "library_sha256": "2706870ffdcce000e83c2dd31ad3bf667b8f429ea00ca4f702945a186392f7fc",
+      "validation": "PASS"
+    },
+    {
+      "library": "RP2.LBX",
+      "library_bytes": 394740,
+      "members": 26,
+      "payload_end": 394214,
+      "directory_bytes": 520,
+      "payload_member_size_sum": 394214,
+      "library_sha256": "01522e7c5b8010aa2f31841c1483bba0256ca265b0ec5cd37b8a74a4af1a1d8b",
+      "validation": "PASS"
+    },
+    {
+      "library": "RPG.LBX",
+      "library_bytes": 557814,
+      "members": 28,
+      "payload_end": 557248,
+      "directory_bytes": 560,
+      "payload_member_size_sum": 557248,
+      "library_sha256": "0d3cc2e35ebd7f94f442c1476dd23ff511324a8116724b10ec52a786887b3757",
+      "validation": "PASS"
+    },
+    {
+      "library": "SF.LBX",
+      "library_bytes": 60796,
+      "members": 14,
+      "payload_end": 60510,
+      "directory_bytes": 280,
+      "payload_member_size_sum": 60510,
+      "library_sha256": "fdf5a2db1916d59c622e64f32d44703d29cdd7b8cb02581820b0643177db5c36",
+      "validation": "PASS"
+    },
+    {
+      "library": "SS.LBX",
+      "library_bytes": 161252,
+      "members": 18,
+      "payload_end": 160886,
+      "directory_bytes": 360,
+      "payload_member_size_sum": 160886,
+      "library_sha256": "dcfc5961ab0a93f75eaf77f4fa7cf0bc1d3e1709519394977280a19f96a43e3e",
+      "validation": "PASS"
+    },
+    {
+      "library": "T0.LBX",
+      "library_bytes": 334650,
+      "members": 21,
+      "payload_end": 334224,
+      "directory_bytes": 420,
+      "payload_member_size_sum": 334224,
+      "library_sha256": "5e76757f3bd049ef5fec2ff265110bea4d9abdb977413131425d9ab3012eb4a5",
+      "validation": "PASS"
+    },
+    {
+      "library": "TXEE.LBX",
+      "library_bytes": 235550,
+      "members": 93,
+      "payload_end": 233684,
+      "directory_bytes": 1860,
+      "payload_member_size_sum": 233684,
+      "library_sha256": "bd40464a5b96ce87b2579909c4a58caaa86bf3e2fcec63bb5e19745a5e869846",
+      "validation": "PASS"
+    },
+    {
+      "library": "TXEV.LBX",
+      "library_bytes": 136416,
+      "members": 46,
+      "payload_end": 135490,
+      "directory_bytes": 920,
+      "payload_member_size_sum": 135490,
+      "library_sha256": "341570d911bf5636df41496ed47258d7133eaf5542bf75f08d7d775fcae78388",
+      "validation": "PASS"
+    },
+    {
+      "library": "TXJO.LBX",
+      "library_bytes": 95768,
+      "members": 15,
+      "payload_end": 95462,
+      "directory_bytes": 300,
+      "payload_member_size_sum": 95462,
+      "library_sha256": "89e74c460529e61692299106b02a002d1a9eda23fb2e938f2d0b1bc1503de007",
+      "validation": "PASS"
+    },
+    {
+      "library": "TXOP.LBX",
+      "library_bytes": 5740,
+      "members": 1,
+      "payload_end": 5714,
+      "directory_bytes": 20,
+      "payload_member_size_sum": 5714,
+      "library_sha256": "ec7e0d326dacd008bc6c97d07e23e3932e4e2bd3a7b07ee8d5c0e45a198b5c82",
+      "validation": "PASS"
+    },
+    {
+      "library": "TXRP.LBX",
+      "library_bytes": 87352,
+      "members": 44,
+      "payload_end": 86466,
+      "directory_bytes": 880,
+      "payload_member_size_sum": 86466,
+      "library_sha256": "0dd37d40c7499ae5f3f7c9a56f40445f67e7a0e724c98dd503aa5ab2ea8bf296",
+      "validation": "PASS"
+    },
+    {
+      "library": "TXRT.LBX",
+      "library_bytes": 89010,
+      "members": 16,
+      "payload_end": 88684,
+      "directory_bytes": 320,
+      "payload_member_size_sum": 88684,
+      "library_sha256": "7f678515786a46a71121347a20a2c232b2cb64e5df8531454f4cc1b10f1f281e",
+      "validation": "PASS"
+    },
+    {
+      "library": "TXS.LBX",
+      "library_bytes": 100936,
+      "members": 25,
+      "payload_end": 100430,
+      "directory_bytes": 500,
+      "payload_member_size_sum": 100430,
+      "library_sha256": "7b6756b7fd5cc82ef3b2a7fe7eaabcd45cc118864753d02c86400422bbab04c9",
+      "validation": "PASS"
+    },
+    {
+      "library": "TXS2.LBX",
+      "library_bytes": 26732,
+      "members": 4,
+      "payload_end": 26646,
+      "directory_bytes": 80,
+      "payload_member_size_sum": 26646,
+      "library_sha256": "22bf28d89ab130db93b7ec2c53380d0007b7673fb6cc70c4cd76162caaf59fb7",
+      "validation": "PASS"
+    },
+    {
+      "library": "TXTR.LBX",
+      "library_bytes": 60800,
+      "members": 10,
+      "payload_end": 60594,
+      "directory_bytes": 200,
+      "payload_member_size_sum": 60594,
+      "library_sha256": "cf645fbce357252adc0dcd4367d22187f93ba22522604a00f4f9b8f61e6ba9bd",
+      "validation": "PASS"
+    },
+    {
+      "library": "TXTX.LBX",
+      "library_bytes": 32748,
+      "members": 6,
+      "payload_end": 32622,
+      "directory_bytes": 120,
+      "payload_member_size_sum": 32622,
+      "library_sha256": "5c2375429d848108ff4d70f73a24c6335bade5dba2f9bb7ce56b81ca7c181a0a",
+      "validation": "PASS"
+    },
+    {
+      "library": "V0.LBX",
+      "library_bytes": 197020,
+      "members": 8,
+      "payload_end": 196854,
+      "directory_bytes": 160,
+      "payload_member_size_sum": 196854,
+      "library_sha256": "1838e7e4dbc9178a24aa2caf3f4fa8bf216ac6db9004b01944cecf08f4d13c2f",
+      "validation": "PASS"
+    },
+    {
+      "library": "V2.LBX",
+      "library_bytes": 614274,
+      "members": 24,
+      "payload_end": 613788,
+      "directory_bytes": 480,
+      "payload_member_size_sum": 613788,
+      "library_sha256": "9404a889a4652c9cd78e95037dea16244b211075a3bd1e77adbd917693ed8fe7",
+      "validation": "PASS"
+    },
+    {
+      "library": "X2.LBX",
+      "library_bytes": 15652,
+      "members": 4,
+      "payload_end": 15566,
+      "directory_bytes": 80,
+      "payload_member_size_sum": 15566,
+      "library_sha256": "30b287da32b133bdb17ea9adc6c7ec1a17331111b2bd65e0f8fae127c8c70c5a",
+      "validation": "PASS"
+    },
+    {
+      "library": "Z0.LBX",
+      "library_bytes": 1217346,
+      "members": 38,
+      "payload_end": 1216580,
+      "directory_bytes": 760,
+      "payload_member_size_sum": 1216580,
+      "library_sha256": "23aaaf76fc37ec17401f69469d1b7c7f9e1c098d6ca805c10510bffb8324ad9d",
+      "validation": "PASS"
+    },
+    {
+      "library": "Z4.LBX",
+      "library_bytes": 792978,
+      "members": 29,
+      "payload_end": 792392,
+      "directory_bytes": 580,
+      "payload_member_size_sum": 792392,
+      "library_sha256": "514f5ef111baf2ef93aa0d8ae926aee771950311d4d67a522e176190aed88c47",
+      "validation": "PASS"
+    }
+  ]
+}

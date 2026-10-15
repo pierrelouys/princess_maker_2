@@ -1,0 +1,9 @@
+{
+  "script_members_found": 260,
+  "scripts_decoded": 260,
+  "decode_errors": [],
+  "decoded_script_bytes_total": 1350654,
+  "unique_opcodes": 172,
+  "opcode_calls_total": 31876,
+  "note": "Dialogue/text content is not exported by this tool; only member identities, sizes, hashes and command identifiers are recorded."
+}

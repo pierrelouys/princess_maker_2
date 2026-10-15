@@ -1,0 +1,83 @@
+{
+  "os": {
+    "kind": "linux",
+    "system": "Linux",
+    "release": "6.18.44",
+    "machine": "x86_64",
+    "python": "3.13.5"
+  },
+  "checks": [
+    {
+      "id": "python",
+      "need": "required",
+      "state": "ok",
+      "found": "/opt/pyvenv/bin/python",
+      "note": "Python 3.13.5",
+      "hint": ""
+    },
+    {
+      "id": "git",
+      "need": "recommended",
+      "state": "ok",
+      "found": "/usr/bin/git",
+      "note": "",
+      "hint": ""
+    },
+    {
+      "id": "psp-toolchain",
+      "need": "required",
+      "state": "missing",
+      "found": "",
+      "note": "",
+      "hint": "pspdev toolchain: psp-gcc, PSPSDK, pack-pbp, mksfoex. Get it: unpack the release archive for this OS into ~/pspdev, then export PSPDEV=~/pspdev and PATH=$PSPDEV/bin:$PATH (https://pspdev.github.io/installation.html) (https://github.com/pspdev/pspdev/releases/latest)"
+    },
+    {
+      "id": "make",
+      "need": "required",
+      "state": "ok",
+      "found": "/usr/bin/make",
+      "note": "",
+      "hint": ""
+    },
+    {
+      "id": "ppsspp",
+      "need": "recommended",
+      "state": "missing",
+      "found": "",
+      "note": "",
+      "hint": "PPSSPP emulator (fast yes/no checks; never timing or memory numbers). Get it: AppImage from https://github.com/hrydgard/ppsspp/releases, Flathub org.ppsspp.PPSSPP, or the macOS build from ppsspp.org; set PPSSPP=<path> if it is not found (https://www.ppsspp.org/download/)"
+    },
+    {
+      "id": "psplink",
+      "need": "optional",
+      "state": "missing",
+      "found": "",
+      "note": "",
+      "hint": "PSPLink host tools usbhostfs_pc + pspsh (run and debug over USB without copying). Get it: built with the pspdev toolchain (look in $PSPDEV/bin) or from its source (https://github.com/pspdev/psplinkusb)"
+    },
+    {
+      "id": "atracdenc",
+      "need": "optional",
+      "state": "missing",
+      "found": "",
+      "note": "",
+      "hint": "atracdenc (ATRAC3 / ATRAC3plus encoder for SND0.AT3 and game music). Get it: build from its source release (CMake); set ATRACDENC=<path> if not on PATH (https://github.com/dcherednik/atracdenc)"
+    },
+    {
+      "id": "ffmpeg",
+      "need": "optional",
+      "state": "ok",
+      "found": "/usr/bin/ffmpeg",
+      "note": "",
+      "hint": ""
+    },
+    {
+      "id": "memory-stick",
+      "need": "optional",
+      "state": "unknown",
+      "found": "",
+      "note": "not set: ask the user where the memory stick mounts (or run with --find-card)",
+      "hint": "where the PSP memory stick is mounted on this PC (USB mode). Get it: ask the user; then set PSP_MS_ROOT=<mount folder> for this session"
+    }
+  ]
+}

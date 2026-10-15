@@ -1,0 +1,26 @@
+{
+  "root_label": "pm2-prime2",
+  "files_found": 771,
+  "image_files_decoded": 769,
+  "palette_control_files": 2,
+  "files_with_errors": 0,
+  "parsed_image_and_mask_records": 3645,
+  "classifiable_image_outputs": 2143,
+  "roles": {
+    "type-3 mask + type-2 color": 1502,
+    "type-2 color": 622,
+    "4-plane image (type-3 compatibility fallback)": 19
+  },
+  "exceptions": [
+    {
+      "path": "EN/ENDPALET.PT1",
+      "kind": "palette_control",
+      "detail": "type-4 palette/control record; not a raster image"
+    },
+    {
+      "path": "OP/OPNPALET.PT1",
+      "kind": "palette_control",
+      "detail": "type-4 palette/control record; not a raster image"
+    }
+  ]
+}
