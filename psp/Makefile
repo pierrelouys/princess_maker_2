@@ -4,7 +4,9 @@ OBJS = src/main.o
 CFLAGS = -O2 -G0 -Wall -Wextra -std=c99
 CXXFLAGS = $(CFLAGS) -fno-exceptions -fno-rtti
 ASFLAGS = $(CFLAGS)
-LIBS = -lpspgu -lpspsdk -lpspuser
+# PSPSDK build.mak/specs already link -lpspuser and -lpsputility.
+# List only additional libraries here to avoid duplicate/out-of-order import stubs.
+LIBS = -lpspgu
 
 BUILD_PRX = 1
 PSP_FW_VERSION = 660

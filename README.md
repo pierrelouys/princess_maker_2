@@ -77,3 +77,13 @@ The shell's visible prototype menu has `NEW GAME`, `CONTINUE`, and `EXIT`. Cross
 ## Native-port constraint
 
 The final product must be a PSP-native application. No DOSBox, PC-9801 emulator, x86 interpreter/recompiler, or original executable is included or required at runtime. The milestone 2 shell uses native PSP APIs, but the SDK is not installed here, so neither compilation nor PSP hardware testing has been claimed.
+
+
+## Recent PSPDEV linker fix
+
+The PSP Makefile now uses `-lpspgu -lpspsdk -lpspuser`; removed `-lpspiofilemgr` and `-lpsputils` because those standalone library names are absent from the current PSPDEV static SDK. The app's file-I/O imports use `-lpspuser`. Two regression tests guard this configuration. See [`docs/ci-build.md`](docs/ci-build.md).
+
+
+## PSP shell troubleshooting
+
+The native title shell resolves its asset directory from `argv[0]` and opens `title_screen.rgb565` relative to the EBOOT folder. The screen-space textured quad uses `GU_TRANSFORM_2D`; if the asset cannot be opened, the shell displays an on-screen diagnostic. CI fails builds that report PSPSDK import-stub fixup warnings.

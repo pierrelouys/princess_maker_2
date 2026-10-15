@@ -48,7 +48,7 @@ jobs:
             --volume "$GITHUB_WORKSPACE:/workspace" \
             --workdir /workspace/psp \
             "$PSPDEV_IMAGE" \
-            sh -c 'set -eu; command -v psp-config; command -v psp-gcc; psp-gcc --version; make clean; make; test -s EBOOT.PBP; ls -lh EBOOT.PBP'
+            sh -c 'set -eu; command -v psp-config; command -v psp-gcc; psp-gcc --version; make clean; if ! make > /tmp/pm2-psp-build.log 2>&1; then cat /tmp/pm2-psp-build.log; exit 1; fi; cat /tmp/pm2-psp-build.log; if grep -Eiq "could not fixup imports|stubs out of order" /tmp/pm2-psp-build.log; then echo "ERROR: PSP import stubs could not be fixed up"; exit 1; fi; test -s EBOOT.PBP; ls -lh EBOOT.PBP'
 
       - name: Upload native PSP build
         uses: actions/upload-artifact@v7

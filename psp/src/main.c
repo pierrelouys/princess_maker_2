@@ -11,6 +11,7 @@
 #include <pspgu.h>
 #include <pspgum.h>
 #include <pspiofilemgr.h>
+#include <psputils.h>
 #include <stdint.h>
 #include <string.h>
 
@@ -24,11 +25,12 @@ PSP_HEAP_THRESHOLD_SIZE_KB(1024);
 #define TEX_W 512
 #define TEX_H 512
 #define TEX_PIXELS (TEX_W * TEX_H)
-#define TEXTURE_PATH "ms0:/PSP/GAME/PM2PORT/title_screen.rgb565"
+#define TEXTURE_PATH "title_screen.rgb565"
+#define APP_PATH_MAX 256
 
-static unsigned int __attribute__((aligned(16))) guList[16384];
-static uint16_t __attribute__((aligned(16))) baseTexture[TEX_PIXELS];
-static uint16_t __attribute__((aligned(16))) frameTexture[TEX_PIXELS];
+static unsigned int __attribute__((aligned(64))) guList[16384];
+static uint16_t __attribute__((aligned(64))) baseTexture[TEX_PIXELS];
+static uint16_t __attribute__((aligned(64))) frameTexture[TEX_PIXELS];
 
 struct Vertex {
     float u, v;
@@ -36,7 +38,7 @@ struct Vertex {
     float x, y, z;
 } __attribute__((aligned(16)));
 
-static const struct Vertex quad[2] __attribute__((aligned(16))) = {
+static const struct Vertex quad[2] __attribute__((aligned(64))) = {
     { 0.0f, 0.0f, 0xffffffff, 0.0f, 0.0f, 0.0f },
     { (float)SCREEN_W, (float)SCREEN_H, 0xffffffff,
       (float)SCREEN_W, (float)SCREEN_H, 0.0f }
@@ -125,6 +127,36 @@ static void draw_rect_outline(int x, int y, int w, int h, uint16_t color) {
     }
 }
 
+/*
+ * XMB normally starts an EBOOT with argv[0] set to the launched EBOOT path.
+ * Change the working directory to its parent, then keep all runtime file paths
+ * relative to that directory. This works even if the user renames the game
+ * folder or installs the EBOOT on a different device/path.
+ */
+static int enter_app_directory(const char *executable_path) {
+    char app_path[APP_PATH_MAX];
+    size_t length;
+    char *slash;
+
+    if (executable_path == NULL || executable_path[0] == '\0') {
+        /* Some loaders omit argv[0]; in that case retain their app CWD. */
+        return 1;
+    }
+    length = strlen(executable_path);
+    if (length >= sizeof(app_path)) return 0;
+    memcpy(app_path, executable_path, length + 1);
+
+    slash = strrchr(app_path, '/');
+    if (slash == NULL) slash = strrchr(app_path, '\\');
+    if (slash == NULL) {
+        /* Relative argv[0] implies the loader's CWD is already the app dir. */
+        return 1;
+    }
+    /* Keep the separating slash, including for a device root such as ms0:/. */
+    slash[1] = '\0';
+    return sceIoChdir(app_path) >= 0;
+}
+
 static int load_title_texture(void) {
     SceUID fd = sceIoOpen(TEXTURE_PATH, PSP_O_RDONLY, 0);
     if (fd < 0) return 0;
@@ -156,13 +188,16 @@ static void initialize_gu(void) {
     sceGuEnable(GU_SCISSOR_TEST);
     sceGuDisable(GU_DEPTH_TEST);
     sceGuDisable(GU_BLEND);
+    sceGuDisable(GU_CULL_FACE);
+    sceGuDisable(GU_LIGHTING);
+    sceGuDisable(GU_FOG);
     sceGuFinish();
     sceGuSync(GU_SYNC_FINISH, GU_SYNC_WHAT_DONE);
     sceDisplayWaitVblankStart();
     sceGuDisplay(GU_TRUE);
 }
 
-static void render_frame(int selected, const char *status, int asset_ok) {
+static void render_frame(int selected, const char *status, int asset_ok, int app_dir_ok) {
     const uint16_t whiteblue = rgb565(223, 239, 255);
     const uint16_t palegray = rgb565(203, 203, 203);
     memcpy(frameTexture, baseTexture, sizeof(frameTexture));
@@ -178,6 +213,9 @@ static void render_frame(int selected, const char *status, int asset_ok) {
         }
         if (status[0]) draw_centered(260, status, palegray);
         else draw_centered(260, "X: SELECT  O: QUIT", palegray);
+    } else if (!app_dir_ok) {
+        draw_centered(120, "APP DIRECTORY FAILED", whiteblue);
+        draw_centered(136, "CHECK EBOOT PATH", palegray);
     } else {
         draw_centered(120, "TITLE TEXTURE MISSING", whiteblue);
         draw_centered(136, "BUILD ASSET FIRST", palegray);
@@ -192,7 +230,7 @@ static void render_frame(int selected, const char *status, int asset_ok) {
     sceGuEnable(GU_TEXTURE_2D);
     sceGuColor(0xffffffff);
     sceGuDrawArray(GU_SPRITES,
-                   GU_TEXTURE_32BITF | GU_COLOR_8888 | GU_VERTEX_32BITF,
+                   GU_TEXTURE_32BITF | GU_COLOR_8888 | GU_VERTEX_32BITF | GU_TRANSFORM_2D,
                    2, NULL, quad);
     sceGuFinish();
     sceGuSync(GU_SYNC_FINISH, GU_SYNC_WHAT_DONE);
@@ -201,10 +239,11 @@ static void render_frame(int selected, const char *status, int asset_ok) {
 }
 
 int main(int argc, char *argv[]) {
-    (void)argc; (void)argv;
     setup_callbacks();
     memset(baseTexture, 0, sizeof(baseTexture));
-    int asset_ok = load_title_texture();
+    int app_dir_ok = enter_app_directory((argc > 0 && argv != NULL) ? argv[0] : NULL);
+    int asset_ok = app_dir_ok && load_title_texture();
+    sceKernelDcacheWritebackRange((void *)quad, sizeof(quad));
     initialize_gu();
     sceCtrlSetSamplingCycle(0);
     sceCtrlSetSamplingMode(PSP_CTRL_MODE_DIGITAL);
@@ -229,7 +268,7 @@ int main(int argc, char *argv[]) {
                 status[sizeof(status) - 1] = '\0';
             }
         }
-        render_frame(selected, status, asset_ok);
+        render_frame(selected, status, asset_ok, app_dir_ok);
     }
     return 0;
 }

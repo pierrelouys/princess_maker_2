@@ -56,6 +56,10 @@ python -m unittest discover -s tests -v
 
 `inspect_pt1.py` reports only filenames, record metadata, hashes, and counts; it does not export original pixel or sound payloads. `pt1_to_png.py` requires Pillow for PNG I/O. The original resource content itself is not embedded in this project archive.
 
+## Linker note: PSPDEV library names
+
+The PSP Makefile lists only `-lpspgu`; PSPSDK build rules already add core user and utility imports, so duplicating `-lpspuser` / `-lpsputility` is avoided. `psputils.h` is included for the used cache-writeback API. The title asset is opened by a relative name after changing directory to the launched EBOOT folder. The screen-space sprite uses `GU_TRANSFORM_2D`.
+
 ## Native PSP shell
 
 `psp/src/main.c` and `psp/Makefile` now provide the first native, non-emulating application shell:
@@ -71,7 +75,7 @@ This is only a renderer/input integration prototype: selecting New Game or Conti
 
 ## Validation performed
 
-- `python -m unittest discover -s tests -v`: **29 tests passed**, covering prior LBX/TXT tools plus PT1 literal/back-reference decompression, corrupt commands, output caps, header/payload bounds, color-plane interpretation, transparency-mask pairing, unsupported palette records, and the type-3 fallback.
+- `python -m unittest discover -s tests -v`: **31 tests passed**, covering prior LBX/TXT tools plus PT1 literal/back-reference decompression, corrupt commands, output caps, header/payload bounds, color-plane interpretation, transparency-mask pairing, unsupported palette records, and the type-3 fallback.
 - Full scan of the supplied extracted resource tree: all 771 PT1 files classified; 769 image-bearing, two palette/control-only, zero unexpected failures.
 - Host conversion: title graphic, opening scene, RGB565 texture and 480×272 preview written successfully.
 - Toolchain availability: `psp-config`, `psp-gcc`, and other PSPDEV tools are not present. The native shell has **not** been compiled, linked into `EBOOT.PBP`, run in PPSSPP, or tested on physical PSP hardware. Those remain Phase 1 gates; this report does not claim hardware validation.
