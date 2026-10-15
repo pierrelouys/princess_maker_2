@@ -1,10 +1,11 @@
 /*
  * Princess Maker 2 PSP-native port prototype.
  *
- * The application loads its title artwork from data/OP.LBX and caches the
- * PSP-ready RGB565 texture in data_psp/. The current native gameplay slice
- * initializes the opening state and runs the source-referenced housework job
- * for one ten-day schedule period; it does not execute the legacy executable.
+ * At launch, every member in each data/*.LBX archive is converted once into a
+ * PSP-side cache under data_psp/. The title renderer reads the decompressed PT1
+ * records from that cache, not compressed members from the original LBX files.
+ * The gameplay loop is still a prototype; the resource conversion layer is
+ * designed to preserve original records for a faithful native engine.
  */
 #include <pspkernel.h>
 #include <pspdisplay.h>
@@ -18,6 +19,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "game.h"
+#include "assets.h"
 
 PSP_MODULE_INFO("PM2 Native Port", 0, 1, 0);
 PSP_MAIN_THREAD_ATTR(THREAD_ATTR_USER | THREAD_ATTR_VFPU);
@@ -33,7 +35,6 @@ PSP_HEAP_THRESHOLD_SIZE_KB(1024);
 #define APP_PATH_MAX 256
 
 /* Paths are relative to the EBOOT directory after enter_app_directory(). */
-#define SOURCE_LBX_PATH "data/OP.LBX"
 #define CACHE_DIR "data_psp"
 #define CACHE_PATH "data_psp/title_screen.rgb565"
 #define CACHE_META_PATH "data_psp/title_screen.meta"
@@ -45,11 +46,6 @@ PSP_HEAP_THRESHOLD_SIZE_KB(1024);
 #define TITLE_W 640
 #define TITLE_H 400
 #define TITLE_HALF_W_BYTES 40
-#define TITLE_PLANE_BYTES (TITLE_HALF_W_BYTES * TITLE_H)
-#define TITLE_DECODED_BYTES (TITLE_PLANE_BYTES * 4)
-#define LBX_ENTRY_SIZE 20u
-#define LBX_FOOTER_SIZE 6u
-#define LBX_MAX_ENTRIES 4096u
 
 static unsigned int __attribute__((aligned(64))) guList[16384];
 static uint16_t __attribute__((aligned(64))) baseTexture[TEX_PIXELS];
@@ -195,12 +191,6 @@ static int enter_app_directory(const char *executable_path) {
     return sceIoChdir(app_path) >= 0;
 }
 
-typedef struct LbxMemberRange {
-    uint32_t offset;
-    uint32_t size;
-    int found;
-} LbxMemberRange;
-
 static const char *asset_error_title = "DATA OP LBX MISSING";
 static const char *asset_error_detail = "NEED TITLE LEFT RIGHT";
 
@@ -230,11 +220,6 @@ static int io_read_exact(SceUID fd, void *buffer, unsigned int size) {
     return 1;
 }
 
-static int io_read_at(SceUID fd, uint32_t offset, void *buffer, unsigned int size) {
-    if (sceIoLseek(fd, (SceOff)offset, SEEK_SET) < 0) return 0;
-    return io_read_exact(fd, buffer, size);
-}
-
 static uint32_t crc32_update(uint32_t crc, const uint8_t *data, unsigned int size) {
     unsigned int i;
     for (i = 0; i < size; ++i) {
@@ -250,205 +235,98 @@ static uint32_t crc32_bytes(const uint8_t *data, unsigned int size) {
     return crc32_update(0xFFFFFFFFu, data, size) ^ 0xFFFFFFFFu;
 }
 
-static int lbx_name_equals(const uint8_t *raw_name, const char *wanted) {
-    unsigned int i;
-    size_t wanted_len = strlen(wanted);
-    if (wanted_len > 12) return 0;
-    for (i = 0; i < (unsigned int)wanted_len; ++i) {
-        unsigned char a = raw_name[i];
-        unsigned char b = (unsigned char)wanted[i];
-        if (a >= 'a' && a <= 'z') a = (unsigned char)(a - 'a' + 'A');
-        if (b >= 'a' && b <= 'z') b = (unsigned char)(b - 'a' + 'A');
-        if (a != b) return 0;
-    }
-    for (i = (unsigned int)wanted_len; i < 12; ++i)
-        if (raw_name[i] != 0 && raw_name[i] != ' ') return 0;
-    return 1;
-}
-
 /*
- * Read the two title members from the supplied English OP.LBX archive.
- * The archive layout is the PM2 FLIB layout documented by LBXUnpack.c:
- * the final six bytes are member count + TOC offset, followed by 20-byte
- * entries (12-byte name, uint32 offset, uint32 size).
+ * Read the converted P2IM representation, never the compressed source PT1.
+ * P2IM is produced by assets.c from every PT1 member in every LBX.
  */
-static int load_title_members(uint8_t **left_data, unsigned int *left_size,
-                              uint8_t **right_data, unsigned int *right_size,
-                              uint32_t *source_crc) {
-    SceUID fd = -1;
+static int load_converted_pt1(const char *member_name, uint8_t **data_out,
+                              unsigned int *size_out, uint32_t *source_crc_out) {
+    char path[512];
+    SceUID fd;
     SceOff file_size;
-    uint8_t footer[LBX_FOOTER_SIZE];
-    uint8_t *toc = NULL;
-    uint16_t count;
-    uint32_t toc_offset;
-    uint32_t expected_toc;
-    unsigned int toc_size;
-    unsigned int i;
-    LbxMemberRange left = {0, 0, 0};
-    LbxMemberRange right = {0, 0, 0};
+    uint8_t *data = NULL;
     int ok = 0;
 
-    *left_data = NULL;
-    *right_data = NULL;
-    *left_size = 0;
-    *right_size = 0;
-
-    fd = sceIoOpen(SOURCE_LBX_PATH, PSP_O_RDONLY, 0);
+    *data_out = NULL;
+    *size_out = 0;
+    if (!pm2_asset_converted_path("OP", member_name, path, sizeof(path))) return 0;
+    fd = sceIoOpen(path, PSP_O_RDONLY, 0);
     if (fd < 0) return 0;
     file_size = sceIoLseek(fd, 0, SEEK_END);
-    if (file_size < (SceOff)LBX_FOOTER_SIZE) goto done;
-    if (sceIoLseek(fd, file_size - (SceOff)LBX_FOOTER_SIZE, SEEK_SET) < 0 ||
-        !io_read_exact(fd, footer, sizeof(footer))) goto done;
-
-    count = read_u16le(footer);
-    toc_offset = read_u32le(footer + 2);
-    if (count == 0 || count > LBX_MAX_ENTRIES) goto done;
-    toc_size = (unsigned int)count * LBX_ENTRY_SIZE;
-    if (file_size < (SceOff)(LBX_FOOTER_SIZE + toc_size)) goto done;
-    expected_toc = (uint32_t)(file_size - (SceOff)LBX_FOOTER_SIZE - (SceOff)toc_size);
-    /* Reject an inconsistent footer or TOC before allocating/reading it. */
-    if (toc_offset != expected_toc) goto done;
-
-    toc = (uint8_t *)malloc(toc_size);
-    if (toc == NULL) goto done;
-    if (!io_read_at(fd, toc_offset, toc, toc_size)) goto done;
-
-    for (i = 0; i < (unsigned int)count; ++i) {
-        const uint8_t *entry = toc + i * LBX_ENTRY_SIZE;
-        uint32_t offset = read_u32le(entry + 12);
-        uint32_t size = read_u32le(entry + 16);
-        uint32_t end = offset + size;
-        if (end < offset || end > toc_offset) goto done;
-        if (lbx_name_equals(entry, "TITLE3L.PT1")) {
-            left.offset = offset;
-            left.size = size;
-            left.found = 1;
-        } else if (lbx_name_equals(entry, "TITLE3R.PT1")) {
-            right.offset = offset;
-            right.size = size;
-            right.found = 1;
-        }
-    }
-    if (!left.found || !right.found || left.size == 0 || right.size == 0) goto done;
-    /* These two title resources are small; reject implausible sizes before malloc. */
-    if (left.size > 1024u * 1024u || right.size > 1024u * 1024u) goto done;
-
-    *left_data = (uint8_t *)malloc(left.size);
-    *right_data = (uint8_t *)malloc(right.size);
-    if (*left_data == NULL || *right_data == NULL) goto done;
-    if (!io_read_at(fd, left.offset, *left_data, left.size) ||
-        !io_read_at(fd, right.offset, *right_data, right.size)) goto done;
-    {
-        uint32_t crc = crc32_update(0xFFFFFFFFu, *left_data, left.size);
-        crc = crc32_update(crc, *right_data, right.size);
-        *source_crc = crc ^ 0xFFFFFFFFu;
-    }
-    *left_size = left.size;
-    *right_size = right.size;
+    if (file_size < 20 || file_size > (SceOff)(16u * 1024u * 1024u)) goto done;
+    data = (uint8_t *)malloc((size_t)file_size);
+    if (data == NULL || sceIoLseek(fd, 0, SEEK_SET) < 0 ||
+        !io_read_exact(fd, data, (unsigned int)file_size)) goto done;
+    if (memcmp(data, "P2IM", 4) != 0 || read_u16le(data + 4) != 1u ||
+        read_u32le(data + 16) != (uint32_t)file_size) goto done;
+    *data_out = data;
+    *size_out = (unsigned int)file_size;
+    *source_crc_out = read_u32le(data + 12);
+    data = NULL;
     ok = 1;
-
 done:
-    if (toc != NULL) free(toc);
-    if (fd >= 0) sceIoClose(fd);
-    if (!ok) {
-        if (*left_data != NULL) free(*left_data);
-        if (*right_data != NULL) free(*right_data);
-        *left_data = NULL;
-        *right_data = NULL;
-        *left_size = 0;
-        *right_size = 0;
-    }
+    free(data);
+    sceIoClose(fd);
     return ok;
 }
 
-/* Decode PM2's little-endian word/byte-run stream with bounded backreferences. */
-static int pt1_unpack(const uint8_t *src, unsigned int src_size,
-                      uint8_t *dst, unsigned int dst_capacity,
-                      unsigned int *decoded_size) {
-    unsigned int in_pos = 0;
-    unsigned int out_pos = 0;
-    while (in_pos + 2 <= src_size) {
-        uint16_t command = read_u16le(src + in_pos);
-        unsigned int count = (unsigned int)(command & 0x7FFFu) * 2u;
-        in_pos += 2;
-        if (count == 0) {
-            if (in_pos != src_size) return 0;
-            *decoded_size = out_pos;
-            return 1;
-        }
-        if (count > dst_capacity - out_pos) return 0;
-        if (command & 0x8000u) {
-            uint16_t distance;
-            unsigned int j;
-            if (in_pos + 2 > src_size) return 0;
-            distance = read_u16le(src + in_pos);
-            in_pos += 2;
-            if (distance == 0 || distance > out_pos) return 0;
-            for (j = 0; j < count; ++j)
-                dst[out_pos + j] = dst[out_pos + j - distance];
-            out_pos += count;
-        } else {
-            if (in_pos + count > src_size) return 0;
-            memcpy(dst + out_pos, src + in_pos, count);
-            in_pos += count;
-            out_pos += count;
-        }
-    }
-    return 0;
-}
-
-/* The first PT1 record in each title member is a 320x400 type-2 image. */
+/* Render decoded plane records from the cached P2IM asset into the title canvas. */
 static int decode_title_half(const uint8_t *data, unsigned int size,
                              uint16_t expected_x_byte) {
-    uint16_t kind, x_byte, y, width_bytes, height, compressed_size;
-    uint8_t *planes;
-    unsigned int decoded_size = 0;
-    unsigned int plane_bytes;
-    unsigned int x, row, bit;
+    uint16_t record_count;
+    unsigned int offset = 20u, rec;
+    int rendered = 0;
     static const uint16_t palette565[16] = {
         0x0000, 0xDF7F, 0xBE7F, 0x84DD, 0x5295, 0x2130, 0x000A, 0x632C,
         0xCE59, 0xD9A0, 0x001F, 0xACDF, 0x0640, 0xEE68, 0x077F, 0xFFFF
     };
 
-    if (size < 12u) return 0;
-    kind = read_u16le(data + 0);
-    x_byte = read_u16le(data + 2);
-    y = read_u16le(data + 4);
-    width_bytes = read_u16le(data + 6);
-    height = read_u16le(data + 8);
-    compressed_size = read_u16le(data + 10);
-    if (kind != 2 || x_byte != expected_x_byte || y != 0 ||
-        width_bytes != TITLE_HALF_W_BYTES || height != TITLE_H ||
-        (unsigned int)compressed_size + 12u != size) return 0;
-
-    plane_bytes = (unsigned int)width_bytes * height;
-    planes = (uint8_t *)malloc(TITLE_DECODED_BYTES);
-    if (planes == NULL) return 0;
-    if (!pt1_unpack(data + 12, compressed_size, planes, TITLE_DECODED_BYTES, &decoded_size) ||
-        decoded_size != TITLE_DECODED_BYTES) {
-        free(planes);
+    if (size < 20u || memcmp(data, "P2IM", 4) != 0 || read_u16le(data + 4) != 1u)
         return 0;
-    }
-
-    for (row = 0; row < height; ++row) {
-        for (x = 0; x < width_bytes; ++x) {
-            uint8_t p0 = planes[x * height + row];
-            uint8_t p1 = planes[plane_bytes + x * height + row];
-            uint8_t p2 = planes[plane_bytes * 2u + x * height + row];
-            uint8_t p3 = planes[plane_bytes * 3u + x * height + row];
-            unsigned int pixel_x = (unsigned int)x_byte * 8u + x * 8u;
-            for (bit = 0; bit < 8; ++bit) {
-                unsigned int shift = 7u - bit;
-                unsigned int index = ((p0 >> shift) & 1u) |
-                                     (((p1 >> shift) & 1u) << 1) |
-                                     (((p2 >> shift) & 1u) << 2) |
-                                     (((p3 >> shift) & 1u) << 3);
-                titleCanvas[row * TITLE_W + pixel_x + bit] = palette565[index];
+    record_count = read_u16le(data + 6);
+    for (rec = 0; rec < record_count; ++rec) {
+        uint16_t kind, flags, x_byte, y, width_bytes, height;
+        uint32_t payload_size;
+        const uint8_t *planes;
+        unsigned int plane_bytes, expected_size, x, row, bit;
+        if (offset + 20u > size) return 0;
+        kind = read_u16le(data + offset + 0);
+        flags = read_u16le(data + offset + 2);
+        x_byte = read_u16le(data + offset + 4);
+        y = read_u16le(data + offset + 6);
+        width_bytes = read_u16le(data + offset + 8);
+        height = read_u16le(data + offset + 10);
+        payload_size = read_u32le(data + offset + 12);
+        offset += 20u;
+        if (payload_size > size - offset) return 0;
+        planes = data + offset;
+        if (kind == 2u && flags == 1u && x_byte == expected_x_byte &&
+            width_bytes == TITLE_HALF_W_BYTES && height == TITLE_H && y == 0u) {
+            plane_bytes = (unsigned int)width_bytes * height;
+            expected_size = plane_bytes * 4u;
+            if (payload_size != expected_size) return 0;
+            for (row = 0; row < height; ++row) {
+                for (x = 0; x < width_bytes; ++x) {
+                    uint8_t p0 = planes[x * height + row];
+                    uint8_t p1 = planes[plane_bytes + x * height + row];
+                    uint8_t p2 = planes[plane_bytes * 2u + x * height + row];
+                    uint8_t p3 = planes[plane_bytes * 3u + x * height + row];
+                    unsigned int pixel_x = (unsigned int)x_byte * 8u + x * 8u;
+                    for (bit = 0; bit < 8; ++bit) {
+                        unsigned int shift = 7u - bit;
+                        unsigned int index = ((p0 >> shift) & 1u) |
+                                             (((p1 >> shift) & 1u) << 1) |
+                                             (((p2 >> shift) & 1u) << 2) |
+                                             (((p3 >> shift) & 1u) << 3);
+                        titleCanvas[row * TITLE_W + pixel_x + bit] = palette565[index];
+                    }
+                }
             }
+            rendered = 1;
         }
+        offset += payload_size;
     }
-    free(planes);
-    return 1;
+    return rendered && offset == size;
 }
 
 static int read_exact_file(const char *path, void *buffer, unsigned int size) {
@@ -537,25 +415,31 @@ static void make_title_texture(void) {
 }
 
 static int load_or_build_title_texture(void) {
-    uint8_t *left_data = NULL;
-    uint8_t *right_data = NULL;
+    uint8_t *left_data = NULL, *right_data = NULL;
     unsigned int left_size = 0, right_size = 0;
-    uint32_t source_crc = 0;
-    int loaded = 0;
+    uint32_t left_source_crc = 0, right_source_crc = 0, source_crc;
+    uint32_t crc = 0xFFFFFFFFu;
 
-    asset_error_title = "DATA OP LBX MISSING";
-    asset_error_detail = "NEED TITLE LEFT RIGHT";
-    if (!load_title_members(&left_data, &left_size, &right_data, &right_size, &source_crc))
+    asset_error_title = "CONVERTED ASSETS MISSING";
+    asset_error_detail = "CHECK DATA AND DATA PSP";
+    if (!load_converted_pt1("TITLE3L.PT1", &left_data, &left_size, &left_source_crc) ||
+        !load_converted_pt1("TITLE3R.PT1", &right_data, &right_size, &right_source_crc)) {
+        free(left_data);
+        free(right_data);
         return 0;
-
+    }
+    /* Cache key reflects the original-member CRCs embedded by the converter. */
+    crc = crc32_update(crc, (const uint8_t *)&left_source_crc, sizeof(left_source_crc));
+    crc = crc32_update(crc, (const uint8_t *)&right_source_crc, sizeof(right_source_crc));
+    source_crc = crc ^ 0xFFFFFFFFu;
     if (load_cached_texture(source_crc)) {
         free(left_data);
         free(right_data);
         return 1;
     }
 
-    asset_error_title = "TITLE IMAGE INVALID";
-    asset_error_detail = "CHECK OP LBX DATA";
+    asset_error_title = "CONVERTED IMAGE INVALID";
+    asset_error_detail = "CHECK PT1 RECORD CACHE";
     memset(titleCanvas, 0, sizeof(titleCanvas));
     if (!decode_title_half(left_data, left_size, 0) ||
         !decode_title_half(right_data, right_size, TITLE_HALF_W_BYTES)) {
@@ -568,10 +452,9 @@ static int load_or_build_title_texture(void) {
 
     make_title_texture();
     save_cached_texture(source_crc);
-    loaded = 1;
-    asset_error_title = "TITLE CACHE READY";
+    asset_error_title = "RESOURCE CACHE READY";
     asset_error_detail = "DATA PSP IS REUSABLE";
-    return loaded;
+    return 1;
 }
 
 static void initialize_gu(void) {
@@ -612,6 +495,22 @@ static void present_frame_texture(void) {
     sceGuSync(GU_SYNC_FINISH, GU_SYNC_WHAT_DONE);
     sceDisplayWaitVblankStart();
     sceGuSwapBuffers();
+}
+
+
+static void asset_conversion_progress(const char *archive, const char *member) {
+    static unsigned int updates;
+    const uint16_t white = 0xFFFF;
+    const uint16_t muted = 0xAD55;
+    ++updates;
+    /* Keep the first-launch conversion visible without slowing every member down. */
+    if (updates != 1u && (updates % 8u) != 0u) return;
+    memset(frameTexture, 0, sizeof(frameTexture));
+    draw_centered(92, "CONVERTING ORIGINAL ASSETS", white);
+    draw_centered(114, archive, muted);
+    draw_centered(130, member, white);
+    draw_centered(248, "FIRST LAUNCH ONLY", muted);
+    present_frame_texture();
 }
 
 static void render_frame(int selected, const char *status, int asset_ok, int app_dir_ok) {
@@ -778,10 +677,20 @@ static void render_game_screen(enum AppScreen screen, int selected,
 int main(int argc, char *argv[]) {
     setup_callbacks();
     memset(baseTexture, 0, sizeof(baseTexture));
+    memset(frameTexture, 0, sizeof(frameTexture));
     int app_dir_ok = enter_app_directory((argc > 0 && argv != NULL) ? argv[0] : NULL);
-    int asset_ok = app_dir_ok && load_or_build_title_texture();
     sceKernelDcacheWritebackRange((void *)quad, sizeof(quad));
     initialize_gu();
+    if (app_dir_ok) {
+        draw_centered(112, "CHECKING ORIGINAL ASSETS", 0xFFFF);
+        present_frame_texture();
+    }
+    int asset_cache_ok = app_dir_ok && pm2_assets_prepare(asset_conversion_progress);
+    int asset_ok = asset_cache_ok && load_or_build_title_texture();
+    if (app_dir_ok && !asset_cache_ok) {
+        asset_error_title = "ASSET CONVERSION FAILED";
+        asset_error_detail = "CHECK DATA LBX ARCHIVES";
+    }
     sceCtrlSetSamplingCycle(0);
     sceCtrlSetSamplingMode(PSP_CTRL_MODE_DIGITAL);
 
