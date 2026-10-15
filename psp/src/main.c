@@ -11,7 +11,6 @@
 #include <pspgu.h>
 #include <pspgum.h>
 #include <pspiofilemgr.h>
-#include <psputils.h>
 #include <stdint.h>
 #include <string.h>
 

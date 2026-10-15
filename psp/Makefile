@@ -4,7 +4,7 @@ OBJS = src/main.o
 CFLAGS = -O2 -G0 -Wall -Wextra -std=c99
 CXXFLAGS = $(CFLAGS) -fno-exceptions -fno-rtti
 ASFLAGS = $(CFLAGS)
-LIBS = -lpspgu -lpspiofilemgr -lpsputils
+LIBS = -lpspgu -lpspsdk -lpspuser
 
 BUILD_PRX = 1
 PSP_FW_VERSION = 660
