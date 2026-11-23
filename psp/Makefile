@@ -1,5 +1,5 @@
 TARGET = PM2PORT
-OBJS = src/main.o src/game.o src/assets.o
+OBJS = src/fs.o src/pt1.o src/gfx.o src/font_fallback.o src/log.o src/platform.o src/symtab.o src/bb.o src/prims.o src/main.o
 
 CFLAGS = -O2 -G0 -Wall -Wextra -std=c99
 CXXFLAGS = $(CFLAGS) -fno-exceptions -fno-rtti

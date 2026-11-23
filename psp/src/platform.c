@@ -1,0 +1,199 @@
+/* platform.c - PSP: GU output of the 16-colour indexed screen, input, timing.
+ *
+ * The 640x400 screen is kept as 8-bit indices. PSP textures are limited to 512x512, so the
+ * screen is uploaded as two 320x400 T8 halves that share one 256-entry CLUT; palette changes
+ * only rewrite the CLUT. The picture is scaled to 435x272 (4:2.5 aspect kept) and centred.
+ */
+#include "platform.h"
+#include "gfx.h"
+#include "log.h"
+
+#include <pspkernel.h>
+#include <pspdisplay.h>
+#include <pspctrl.h>
+#include <pspgu.h>
+#include <psputils.h>
+
+#define TEX_W 512
+#define TEX_H 512
+
+static unsigned int __attribute__((aligned(16))) g_list[32768];
+static u8 __attribute__((aligned(16))) g_tex[2][TEX_W * TEX_H];
+
+typedef struct { float u, v; unsigned int color; float x, y, z; } Vtx;
+
+static u64 g_start_us;
+static u32 g_pad_now, g_pad_prev, g_edge;
+static u32 g_last_present_ms;
+
+static int exit_cb(int arg1, int arg2, void *common)
+{
+    (void)arg1; (void)arg2; (void)common;
+    plog("exit callback fired (HOME/exit requested)");
+    sceKernelExitGame();
+    return 0;
+}
+
+static int cb_thread(SceSize args, void *argp)
+{
+    int id;
+    (void)args; (void)argp;
+    id = sceKernelCreateCallback("exit", exit_cb, NULL);
+    plog("callback thread: created callback id=0x%08X", (unsigned)id);
+    sceKernelRegisterExitCallback(id);
+    sceKernelSleepThreadCB();
+    return 0;
+}
+
+static u64 now_us(void)
+{
+    return (u64)sceKernelGetSystemTimeWide();
+}
+
+void plat_init(void)
+{
+    int th;
+
+    th = sceKernelCreateThread("exit_thread", cb_thread, 0x11, 0xFA0, 0, NULL);
+    plog("plat_init: exit thread create th=0x%08X", (unsigned)th);
+    if (th >= 0) sceKernelStartThread(th, 0, NULL);
+
+    sceCtrlSetSamplingCycle(0);
+    sceCtrlSetSamplingMode(PSP_CTRL_MODE_DIGITAL);
+
+    plog("plat_init: g_list=%p g_tex0=%p g_tex1=%p gfx_clut=%p", (void *)g_list, (void *)g_tex[0], (void *)g_tex[1], (void *)gfx_clut);
+    {
+        int r = sceGuInit();
+        plog("plat_init: sceGuInit rc=%d", r);
+        r = sceGuStart(GU_DIRECT, g_list);
+        plog("plat_init: sceGuStart rc=%d", r);
+    }
+    sceGuDrawBuffer(GU_PSM_5650, (void *)0, 512);
+    sceGuDispBuffer(480, 272, (void *)0x88000, 512);
+    sceGuDepthBuffer((void *)0x110000, 512);
+    sceGuOffset(2048 - 240, 2048 - 136);
+    sceGuViewport(2048, 2048, 480, 272);
+    sceGuDepthRange(65535, 0);
+    sceGuScissor(0, 0, 480, 272);
+    sceGuEnable(GU_SCISSOR_TEST);
+    sceGuDisable(GU_DEPTH_TEST);
+    sceGuDisable(GU_BLEND);
+    sceGuDisable(GU_CULL_FACE);
+    sceGuDisable(GU_LIGHTING);
+    sceGuDisable(GU_FOG);
+    plog("plat_init: GU state set, finishing list");
+    sceGuFinish();
+    sceGuSync(GU_SYNC_FINISH, GU_SYNC_WHAT_DONE);
+    plog("plat_init: list synced");
+    sceDisplayWaitVblankStart();
+    sceGuDisplay(GU_TRUE);
+    plog("plat_init: display on");
+
+    g_start_us = now_us();
+    g_pad_now = g_pad_prev = g_edge = 0;
+    gfx_dirty = 1;
+}
+
+static void present(void)
+{
+    int half, y;
+    const float W = 435.0f, X0 = 22.5f;
+    static int n_present;
+    int verbose;
+
+    n_present++;
+    verbose = (n_present <= 3) || (n_present % 300 == 0);
+    if (verbose) {
+        unsigned nz = 0;
+        int yy, xx;
+        for (yy = 0; yy < GFX_H; yy++)
+            for (xx = 0; xx < GFX_W; xx++)
+                if (gfx_fb[yy][xx]) nz++;
+        plog("present #%d: begin; nonzero_pixels=%u clut[0]=%08X clut[1]=%08X clut[15]=%08X", n_present, nz,
+             (unsigned)gfx_clut[0], (unsigned)gfx_clut[1], (unsigned)gfx_clut[15]);
+    }
+
+    for (half = 0; half < 2; half++)
+        for (y = 0; y < GFX_H; y++)
+            memcpy(&g_tex[half][y * TEX_W], &gfx_fb[y][half * 320], 320);
+    sceKernelDcacheWritebackAll();
+
+    {
+        int r = sceGuStart(GU_DIRECT, g_list);
+        if (verbose) plog("present #%d: sceGuStart rc=%d", n_present, r);
+    }
+    sceGuClearColor(0xFF000000);
+    sceGuClear(GU_COLOR_BUFFER_BIT);
+    sceGuEnable(GU_TEXTURE_2D);
+    sceGuTexMode(GU_PSM_T8, 0, 0, 0);
+    sceGuClutMode(GU_PSM_8888, 0, 0xFF, 0);
+    sceGuClutLoad(32, gfx_clut);
+    sceGuTexFunc(GU_TFX_REPLACE, GU_TCC_RGB);
+    sceGuTexFilter(GU_LINEAR, GU_LINEAR);
+    sceGuTexWrap(GU_CLAMP, GU_CLAMP);
+    sceGuColor(0xFFFFFFFF);
+
+    for (half = 0; half < 2; half++) {
+        Vtx *v = (Vtx *)sceGuGetMemory(2 * sizeof(Vtx));
+        /* GU_TRANSFORM_2D (through mode): u,v are in texels, not 0..1 */
+        v[0].u = 0.0f;               v[0].v = 0.0f;
+        v[0].color = 0xFFFFFFFF;
+        v[0].x = X0 + (W * 0.5f) * (float)half; v[0].y = 0.0f; v[0].z = 0.0f;
+        v[1].u = 320.0f;             v[1].v = 400.0f;
+        v[1].color = 0xFFFFFFFF;
+        v[1].x = X0 + (W * 0.5f) * (float)(half + 1); v[1].y = 272.0f; v[1].z = 0.0f;
+        sceGuTexImage(0, TEX_W, TEX_H, TEX_W, g_tex[half]);
+        sceGuDrawArray(GU_SPRITES,
+                       GU_TEXTURE_32BITF | GU_COLOR_8888 | GU_VERTEX_32BITF | GU_TRANSFORM_2D,
+                       2, 0, v);
+    }
+    if (verbose) plog("present #%d: draw queued, finishing", n_present);
+    sceGuFinish();
+    sceGuSync(GU_SYNC_FINISH, GU_SYNC_WHAT_DONE);
+    if (verbose) plog("present #%d: GE finished", n_present);
+    sceDisplayWaitVblankStart();
+    sceGuSwapBuffers();
+    if (verbose) plog("present #%d: swapped", n_present);
+    gfx_dirty = 0;
+    g_last_present_ms = (u32)(now_us() / 1000);
+}
+
+static void read_pad(void)
+{
+    SceCtrlData pad;
+    g_pad_prev = g_pad_now;
+    if (sceCtrlPeekBufferPositive(&pad, 1) > 0) g_pad_now = pad.Buttons;
+    g_edge |= g_pad_now & ~g_pad_prev;
+}
+
+void plat_frame(void)
+{
+    read_pad();
+    if (gfx_dirty) present();
+    else sceDisplayWaitVblankStart();
+}
+
+void plat_flush(void)
+{
+    u32 ms = (u32)(now_us() / 1000);
+    if (gfx_dirty && ms - g_last_present_ms >= 16) {
+        read_pad();
+        present();
+    }
+}
+
+u32 plat_ticks60(void)
+{
+    return (u32)((now_us() - g_start_us) * 60ULL / 1000000ULL);
+}
+
+u32 plat_buttons(void) { return g_pad_now; }
+u32 plat_pressed(void) { u32 e = g_edge; g_edge = 0; return e; }
+
+void plat_exit(void)
+{
+    plog("plat_exit: GU term, exit game");
+    sceGuDisplay(GU_FALSE);
+    sceGuTerm();
+    sceKernelExitGame();
+}
