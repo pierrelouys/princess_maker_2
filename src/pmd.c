@@ -33,14 +33,13 @@
  * Not done: sound effects (MUSIC(6,n) / PM2EFC.EFC), rhythm and ADPCM parts (empty in P1.M), the register poke
  * commands (EF, E0), volume LFO, LFO types other than the triangle (none of the 38 files uses them), pan.
  */
-#include <pspkernel.h>
-#include <pspaudio.h>
 #include <math.h>
 #include "pmd.h"
 #include "fs.h"
+#include "platform.h"
 
-#define SR       44100
-#define BLOCK    1024               /* samples per sceAudio call */
+#define SR       PMD_RATE
+#define BLOCK    PMD_BLOCK          /* frames per audio block */
 #define SUB      8                  /* envelope / tick granularity in samples; divides BLOCK */
 #define NPARTS   9
 #define MAXTONE  48
@@ -714,15 +713,11 @@ static volatile int   g_req;
 static u8 *volatile   g_req_data;
 static volatile int   g_req_size;
 static volatile int   g_req_id;
-static volatile int   g_run;
-static volatile int   g_ready;
-static int            g_thread = -1;
+static int            g_started;          /* audio output is open */
 static int            g_cur_id;           /* main-thread view of the track last requested */
 
 static float g_fade;                      /* remaining fade samples, 0 = none */
 static float g_fade_len;
-
-static s16 g_buf[BLOCK * 2] __attribute__((aligned(64)));
 
 static void apply_request(void)
 {
@@ -791,21 +786,14 @@ static void render(s16 *out, int n)
     }
 }
 
-static int audio_thread(SceSize args, void *argp)
+/* Called by the platform audio thread (PSP) or audio callback (SDL). frames should be a multiple of SUB;
+ * any remainder is filled with silence. */
+void pmd_mix(s16 *out, int frames)
 {
-    int ch;
-    (void)args;
-    (void)argp;
-    ch = sceAudioChReserve(PSP_AUDIO_NEXT_CHANNEL, BLOCK, PSP_AUDIO_FORMAT_STEREO);
-    if (ch < 0) { g_ready = -1; return 0; }
-    g_ready = 1;
-    while (g_run) {
-        apply_request();
-        render(g_buf, BLOCK);
-        sceAudioOutputBlocking(ch, PSP_AUDIO_VOLUME_MAX, g_buf);
-    }
-    sceAudioChRelease(ch);
-    return 0;
+    int n = frames - (frames % SUB), i;
+    apply_request();
+    render(out, n);
+    for (i = n; i < frames; i++) { out[2 * i] = 0; out[2 * i + 1] = 0; }
 }
 
 /* ------------------------------------------------------------------ public interface */
@@ -813,7 +801,7 @@ static int audio_thread(SceSize args, void *argp)
 static int post(int req, u8 *data, int size, int id)
 {
     int tries;
-    for (tries = 0; tries < 200 && g_req != REQ_NONE; tries++) sceKernelDelayThread(2000);
+    for (tries = 0; tries < 200 && g_req != REQ_NONE; tries++) plat_sleep_us(2000);
     if (g_req != REQ_NONE) { free(data); return -1; }
     g_req_data = data;
     g_req_size = size;
@@ -825,26 +813,23 @@ static int post(int req, u8 *data, int size, int id)
 void pmd_init(void)
 {
     int i;
-    if (g_thread >= 0) return;
+    if (g_started) return;
     for (i = 0; i < 1024; i++) g_sin[i] = sinf(6.28318530718f * (float)i / 1024.0f);
     for (i = 0; i < ATT_MAX; i++) g_amp[i] = powf(10.0f, -((float)i * 0.1875f) / 20.0f);
     g_amp[ATT_MAX] = 0.0f;
     g_am = 0.0f;
     g_vibf = 1.0f;
-    g_run = 1;
-    g_thread = sceKernelCreateThread("pmd_audio", audio_thread, 0x20, 0x10000, 0, NULL);
-    if (g_thread >= 0) sceKernelStartThread(g_thread, 0, NULL);
+    if (plat_audio_open() == 0) g_started = 1;
 }
 
 void pmd_shutdown(void)
 {
-    if (g_thread < 0) return;
-    g_run = 0;
-    sceKernelDelayThread(80000);
-    g_thread = -1;
+    if (!g_started) return;
+    g_started = 0;
+    plat_audio_close();
 }
 
-int pmd_enabled(void) { return g_thread >= 0 && g_ready >= 0; }
+int pmd_enabled(void) { return g_started; }
 
 int pmd_playing(void) { return g_playing; }
 

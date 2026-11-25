@@ -1,4 +1,5 @@
-/* pmd.h - P.M.D. (KAJA) music player: .M sequencer plus a small OPL-style FM synth, output through sceAudio.
+/* pmd.h - P.M.D. (KAJA) music player: .M sequencer plus a small OPL-style FM synth.
+ * The synth is platform independent; the platform layer owns the audio device and calls pmd_mix().
  *
  * Reads P<n>.M (n = 1..31) from MP.LBX and B<n>.M (jingles, PLAY 1001..1007) from MB.LBX through fs_read.
  * The sequencer follows the command set of PMDL.COM ("P.M.D. for IBMPC/OPL 4.5e"); the tones are the OPL
@@ -8,7 +9,11 @@
 #define PM2_PMD_H
 #include "common.h"
 
-void pmd_init(void);          /* starts the audio thread; safe to call once */
+#define PMD_RATE  44100          /* output: 16-bit stereo, interleaved */
+#define PMD_BLOCK 1024           /* frames per audio block the platform asks for */
+
+void pmd_init(void);          /* opens the audio output (plat_audio_open); safe to call once */
+void pmd_mix(s16 *out, int frames);   /* audio thread / callback: fill frames of stereo samples */
 void pmd_shutdown(void);
 void pmd_play(int n);         /* PLAY(n): 1..31 song, 1001..1007 jingle; no-op if that track is already playing */
 void pmd_stop(void);          /* MUSIC(1) */

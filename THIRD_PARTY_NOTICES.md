@@ -21,3 +21,7 @@ The original audit/parser/test files in this toolkit may be reused and modified 
 ## PT1 graphics-format research
 
 The public `arc_conv` source file `https://github.com/amayra/arc_conv/blob/master/arc_conv/arc_pm2lbx.asm` was consulted only as a format clue for the planar `.PT1` image records. No code from it has been copied into this toolkit; `tools/pt1_to_png.py` and its tests are independently written. This notice does not make any claim about the reference project's license, and does not relicense that project. The PT1 converter depends on Pillow for PNG I/O (Pillow's own license applies to that dependency; Pillow is not bundled).
+
+## SDL2 (generic target)
+
+The generic target builds against SDL2 (zlib license, https://libsdl.org). It is linked, not bundled; `SDL2.dll` is copied by `build.sh` from the local SDL2 installation.

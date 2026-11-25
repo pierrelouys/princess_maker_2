@@ -6,13 +6,13 @@ Run from anywhere:  python tools/recompile_indicator.py        (prints the repor
 The game is measured in two parts, and the headline is their plain average:
 
  1. Scripts - every primitive call in all 260 game scripts (TX*.LBX members). A call counts when its script is
-    wired into the port (WIRED in psp/src/prims.c) and the primitive has a native implementation:
+    wired into the port (WIRED in src/prims.c) and the primitive has a native implementation:
     full = 1, partial = 0.5, not bound = 0. Weight = number of calls, so busy scripts count for more.
  2. Native source - the 170 assembly files of the PC-9801 source (data/source_asm_inventory.csv, non-blank
-    lines). A file counts through psp/port-map.csv: full = 1, partial = 0.5, anything not listed = 0.
+    lines). A file counts through tools/port-map.csv: full = 1, partial = 0.5, anything not listed = 0.
 
-Which primitives are bound is read from the tables in psp/src/*.c. A bound primitive whose function calls
-bb_note_unimplemented() is partial. psp/port-map.csv can mark further primitives partial (kind=prim).
+Which primitives are bound is read from the tables in src/*.c. A bound primitive whose function calls
+bb_note_unimplemented() is partial. tools/port-map.csv can mark further primitives partial (kind=prim).
 Everything is static analysis of the source tree; nothing is compiled or run.
 """
 from __future__ import annotations
@@ -25,8 +25,8 @@ sys.path.insert(0, str(ROOT / 'tools'))
 import lbx                                   # noqa: E402
 from bbcheck import unlock, load_builtins_exe   # noqa: E402
 
-DATA, SRC = ROOT / 'data', ROOT / 'psp' / 'src'
-PORT_MAP = ROOT / 'psp' / 'port-map.csv'
+DATA, SRC = ROOT / 'data', ROOT / 'src'
+PORT_MAP = ROOT / 'tools' / 'port-map.csv'
 REPORT = ROOT / 'docs' / 'recompile-indicator.md'
 WEIGHT = {'full': 1.0, 'partial': 0.5, 'none': 0.0}
 TOKEN = re.compile(r'(?<![A-Za-z0-9_$*.])([A-Z][A-Z0-9_$]*)')
@@ -51,7 +51,7 @@ def function_body(text: str, fn: str) -> str:
 
 
 def bound_primitives() -> dict[str, str]:
-    """primitive name -> 'full' | 'partial' for everything bound in psp/src/*.c"""
+    """primitive name -> 'full' | 'partial' for everything bound in src/*.c"""
     texts = {p.name: p.read_text(errors='replace') for p in sorted(SRC.glob('*.c'))}
     allsrc = '\n'.join(texts.values())
     out: dict[str, str] = {}
@@ -152,11 +152,11 @@ def report(m: dict) -> str:
     for d in sorted(m['dirs']):
         lines, got, files = m['dirs'][d]
         L.append(f"| {d} | {files} | {lines:,} | {pct(got, lines):.1f}% |")
-    L += ['', 'Files counted as ported (from `psp/port-map.csv`):', '',
+    L += ['', 'Files counted as ported (from `tools/port-map.csv`):', '',
           '| File | Lines | State | In | Note |', '|---|---|---|---|---|']
     for path, lines, r in m['mapped']:
         L.append(f"| {path} | {lines:,} | {r['status']} | {r['ported_in']} | {r['note']} |")
-    L += ['', 'To change a state, edit `psp/port-map.csv` and run the tool again.', '']
+    L += ['', 'To change a state, edit `tools/port-map.csv` and run the tool again.', '']
     return '\n'.join(L)
 
 

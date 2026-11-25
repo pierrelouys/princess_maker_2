@@ -2,7 +2,7 @@
 """Reference line compiler for Princess BASIC (offline verification tool).
 
 Mirrors the grammar in PC-9801 source BBCOMPIL.ASM / BBASYS.ASM / BBDEFINE.ASM so the
-C compiler in psp/src/bb_compile.c can be cross-checked against every shipped script.
+C compiler in src/bb_compile.c can be cross-checked against every shipped script.
 
 Usage:  bbcheck.py <Princess_Maker_2 dir> <PM2 source dir/KOSO/BBSYMBL.ASM> [--list-unknown]
 
@@ -54,7 +54,7 @@ def sjis_lead(c): return 0x81 <= c <= 0x9F or 0xE0 <= c <= 0xFC
 
 
 def load_builtins_exe(exe_path):
-    """Read the English symbol table straight from PM2.EXE (same logic as psp/src/symtab.c)."""
+    """Read the English symbol table straight from PM2.EXE (same logic as src/symtab.c)."""
     d = open(exe_path, 'rb').read()
     i = d.find(b'\x02AX\x02BX\x02CX\x02DX\x02SI\x02DI\x02BP\x02ES')
     assert i >= 0

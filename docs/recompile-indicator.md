@@ -59,7 +59,7 @@ Biggest gaps by call count (primitive, calls in all scripts, state):
 | PM2/KOSO9 | 9 | 4,310 | 0.0% |
 | PM2/KOSOIPL | 1 | 189 | 0.0% |
 
-Files counted as ported (from `psp/port-map.csv`):
+Files counted as ported (from `tools/port-map.csv`):
 
 | File | Lines | State | In | Note |
 |---|---|---|---|---|
@@ -83,4 +83,4 @@ Files counted as ported (from `psp/port-map.csv`):
 | PM2/KOSO6/PARACALC.ASM | 1,021 | partial | game.c | GOLDADD only |
 | PM2/KOSO6/UNITSTR.ASM | 134 | partial | prims.c | plain digits instead of full-width padded text |
 
-To change a state, edit `psp/port-map.csv` and run the tool again.
+To change a state, edit `tools/port-map.csv` and run the tool again.

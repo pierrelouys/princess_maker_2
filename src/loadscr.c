@@ -6,7 +6,6 @@
  * rows 22 px apart, filled left to right then downwards. Placed here on the 640x400 logical screen at the same
  * relative height. The names are the upper-case member names of the libraries.
  */
-#include <pspkernel.h>
 #include "loadscr.h"
 #include "gfx.h"
 #include "platform.h"
@@ -47,7 +46,7 @@ static void paint_frame(void)
 
 static void present(int force)
 {
-    u32 t = sceKernelGetSystemTimeLow();
+    u32 t = plat_time_us();
     if (force || (u32)(t - g_last_us) >= 16000u) {
         g_last_us = t;
         plat_flush();

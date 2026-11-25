@@ -1,10 +1,10 @@
 /* fs.c - LIBINDEX.DIR resolver and LBX member reader. */
 #include "fs.h"
 #include "log.h"
+#include "platform.h"
 #include <ctype.h>
 #include <errno.h>
 #include <unistd.h>
-#include <pspiofilemgr.h>
 
 #define MAX_LIBS 96
 #define REC_LEN  11
@@ -17,7 +17,7 @@ typedef struct {
     int     n;
 } Lib;
 
-static char g_dir[192];
+static char g_dir[512];
 static u8  *g_idx;
 static u32  g_idx_len;
 static Lib  g_libs[MAX_LIBS];
@@ -28,7 +28,7 @@ static u32 rd32(const u8 *p) { return (u32)p[0] | ((u32)p[1] << 8) | ((u32)p[2] 
 
 u8 *fs_read_loose(const char *name, u32 *size)
 {
-    char path[200];
+    char path[560];
     FILE *f;
     long n;
     u8 *buf;
@@ -50,32 +50,38 @@ u8 *fs_read_loose(const char *name, u32 *size)
     return buf;
 }
 
+static int list_dir_cb(const char *name, int is_dir, void *ud)
+{
+    int *n = (int *)ud;
+    if (*n >= 80) return 1;
+    plog("fs:   %s%s", name, is_dir ? "/" : "");
+    (*n)++;
+    return 0;
+}
+
 static void list_dir(const char *path)
 {
-    SceUID d = sceIoDopen(path);
-    SceIoDirent e;
     int n = 0;
-    if (d < 0) { plog("fs: dir '%s' cannot be opened (0x%08X)", path, (unsigned)d); return; }
-    plog("fs: dir '%s':", path);
-    memset(&e, 0, sizeof(e));
-    while (sceIoDread(d, &e) > 0 && n < 80) {
-        plog("fs:   %s%s", e.d_name, (e.d_stat.st_attr & FIO_SO_IFDIR) ? "/" : "");
-        memset(&e, 0, sizeof(e));
-        n++;
-    }
-    sceIoDclose(d);
+    if (plat_list_dir(path, list_dir_cb, &n) < 0) { plog("fs: dir '%s' cannot be opened", path); return; }
+    plog("fs: dir '%s' listed (%d entries)", path, n);
 }
 
 /* Where the game files may be: next to the EBOOT, or (repo layout: build in psp/, files in ../data/)
  * in a data folder of one of the parent folders. */
 int fs_init(const char *dir)
 {
-    char cwd[128], base[128], cand[8][192];
+    char cwd[512], base[512], cand[8][512];
     int n = 0, i, up;
 
+    {
+        const char *pd = plat_data_dir();       /* the platform may know a better place (app folder, Android storage) */
+        if (pd && *pd) snprintf(cand[n++], sizeof(cand[0]), "%s", pd);
+    }
     snprintf(cand[n++], sizeof(cand[0]), "%s", dir);
     if (getcwd(cwd, sizeof(cwd))) {
         size_t l = strlen(cwd);
+        char *q;
+        for (q = cwd; *q; q++) if (*q == '\\') *q = '/';      /* Windows */
         snprintf(base, sizeof(base), "%s", cwd);
         while (l > 1 && base[l - 1] == '/') base[--l] = 0;
         list_dir(base);
@@ -171,7 +177,7 @@ static Lib *open_lib(const char *lib)
 {
     int i;
     Lib *L;
-    char path[200];
+    char path[560];
     FILE *f;
     long sz;
     u8 foot[6];
@@ -241,7 +247,7 @@ u8 *fs_read(const char *name, u32 *size)
             int i;
             for (i = 0; i < L->n; i++) {
                 if (strcmp(L->ent[i].name, up) == 0) {
-                    char path[200];
+                    char path[560];
                     FILE *f;
                     u8 *buf;
                     snprintf(path, sizeof(path), "%s%s.LBX", g_dir, lib);
@@ -267,37 +273,41 @@ u8 *fs_read(const char *name, u32 *size)
 
 static int cmp_lib(const void *a, const void *b) { return strcmp((const char *)a, (const char *)b); }
 
+typedef struct { char names[MAX_LIBS][12]; int n; } LibNames;
+
+static int collect_lib(const char *nm, int is_dir, void *ud)
+{
+    LibNames *L = (LibNames *)ud;
+    size_t n = strlen(nm);
+    int k;
+    if (L->n >= MAX_LIBS) return 1;
+    if (!is_dir && n > 4 && n <= 11 &&
+        toupper((unsigned char)nm[n - 4]) == '.' && toupper((unsigned char)nm[n - 3]) == 'L' &&
+        toupper((unsigned char)nm[n - 2]) == 'B' && toupper((unsigned char)nm[n - 1]) == 'X') {
+        for (k = 0; k < (int)n - 4; k++) L->names[L->n][k] = (char)toupper((unsigned char)nm[k]);
+        L->names[L->n][n - 4] = 0;
+        L->n++;
+    }
+    return 0;
+}
+
 int fs_preload(void (*cb)(const char *name))
 {
-    char dir[192];
-    char names[MAX_LIBS][12];
-    SceUID d;
-    SceIoDirent e;
+    char dir[512];
+    static LibNames ln;
     size_t l = strlen(g_dir);
-    int nn = 0, i, k, total = 0;
+    int nn, i, k, total = 0;
 
     if (l >= sizeof(dir)) return -1;
     memcpy(dir, g_dir, l + 1);
     if (l > 1 && dir[l - 1] == '/' && dir[l - 2] != ':') dir[l - 1] = 0;
-    d = sceIoDopen(dir);
-    if (d < 0) { plog("fs_preload: cannot list '%s' (0x%08X)", dir, (unsigned)d); return -1; }
-    memset(&e, 0, sizeof(e));
-    while (sceIoDread(d, &e) > 0 && nn < MAX_LIBS) {
-        size_t n = strlen(e.d_name);
-        if (!(e.d_stat.st_attr & FIO_SO_IFDIR) && n > 4 && n <= 11 &&
-            toupper((unsigned char)e.d_name[n - 4]) == '.' && toupper((unsigned char)e.d_name[n - 3]) == 'L' &&
-            toupper((unsigned char)e.d_name[n - 2]) == 'B' && toupper((unsigned char)e.d_name[n - 1]) == 'X') {
-            for (k = 0; k < (int)n - 4; k++) names[nn][k] = (char)toupper((unsigned char)e.d_name[k]);
-            names[nn][n - 4] = 0;
-            nn++;
-        }
-        memset(&e, 0, sizeof(e));
-    }
-    sceIoDclose(d);
-    qsort(names, (size_t)nn, sizeof(names[0]), cmp_lib);
+    ln.n = 0;
+    if (plat_list_dir(dir, collect_lib, &ln) < 0) { plog("fs_preload: cannot list '%s'", dir); return -1; }
+    nn = ln.n;
+    qsort(ln.names, (size_t)nn, sizeof(ln.names[0]), cmp_lib);
 
     for (i = 0; i < nn; i++) {
-        Lib *L = open_lib(names[i]);
+        Lib *L = open_lib(ln.names[i]);
         if (!L) continue;
         for (k = 0; k < L->n; k++) {
             if (cb) cb(L->ent[k].name);

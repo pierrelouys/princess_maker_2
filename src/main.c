@@ -1,5 +1,10 @@
-/* main.c - PSP entry point: initialise, then run PARAINIT.TXT (titles, setup, opening, first month). */
+/* main.c - entry point (PSP and generic SDL targets): initialise, then run PARAINIT.TXT (titles, setup, opening, first month). */
+#ifdef PSP
 #include <pspkernel.h>
+#endif
+#ifdef PM2_SDL
+#include <SDL.h>              /* renames main to SDL_main where the platform needs it */
+#endif
 #include <unistd.h>
 #include "log.h"
 #include "common.h"
@@ -12,8 +17,10 @@
 #include "prims.h"
 #include "loadscr.h"
 
+#ifdef PSP
 PSP_MODULE_INFO("PM2PORT", 0, 1, 0);
 PSP_MAIN_THREAD_ATTR(THREAD_ATTR_USER);
+#endif
 
 /* Message screen using the ROM-derived 8x16 font. Used for start-up and end-of-slice notes. */
 static void note(const char *l1, const char *l2)
@@ -35,11 +42,13 @@ static void set_start_values(void)
     if (c2 && c2->is_data) g_var[c2->addr] = 0;
 }
 
-int main(void)
+int main(int argc, char **argv)
 {
-    char cwd[160];
+    char cwd[512];
     int rc;
 
+    (void)argc;
+    (void)argv;
     log_init();
     plog("main: start");
     log_stage("plat_init");

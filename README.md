@@ -1,11 +1,19 @@
-# pm2 - native PSP port of Princess Maker 2 (DOS, English)
+# pm2 - port of Princess Maker 2 (DOS, English)
 
-WORK IN PROGRESS. Source for slices 1 and 2 (interpreter, primitives, calendar rules, start-up through `PARAINIT`, `OPENING` and `MAINEVNT`)
-is written but has not been compiled yet. `docs/recompile-indicator.md` shows how much of the whole game has been recompiled so far.
-See `docs/wip-status.md` for exactly what exists, what was verified, and what is next.
+WORK IN PROGRESS. The PSP build before the split into `src/`, `psp/` and `sdl/` was built and run on a PSP; the split itself and the whole generic (SDL) target are written but not yet compiled (see `docs/wip-status.md`).
+`docs/recompile-indicator.md` shows how much of the whole game has been recompiled so far.
 
-Approach: port the engine, run the original Princess BASIC scripts unmodified, read all data
-straight from the original DOS files (`data/` next to the EBOOT: `*.LBX`, `LIBINDEX.DIR`, `PM2.EXE`).
-Target is PSP only.
+Approach: port the engine, run the original Princess BASIC scripts unmodified, read all data straight from
+the original DOS files (`data/` next to the program: `*.LBX`, `LIBINDEX.DIR`, `PM2.EXE`).
 
-Build: `make` in `psp/` produces `EBOOT.PBP` and copies it to the project root, next to `data/`.
+Two targets share one core (`src/`):
+
+| target | what | where | result |
+|---|---|---|---|
+| generic | SDL2, runs on Windows 10; portable to Android and others | `sdl/`, `CMakeLists.txt` | `pm2.exe` + `SDL2.dll` |
+| PSP | native PSP | `psp/` | `EBOOT.PBP` |
+
+PSP-only code is behind `#ifdef PSP` or lives in `psp/`.
+
+Build: `./build.sh` (both), `./build.sh win`, `./build.sh psp`; on Windows `build.bat` (needs MSYS2, see the
+comments in the script). Results land in the project root, next to `data/`. Details: `docs/targets.md`.

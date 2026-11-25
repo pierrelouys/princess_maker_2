@@ -1,0 +1,44 @@
+# Targets
+
+## Layout
+- `src/`      shared core. Talks to the machine only through `src/platform.h` (video, input, timing, audio, folder
+              listing) and `src/log.h`.
+- `psp/`      native PSP: `Makefile`, `src/platform_psp.c`, `src/log_psp.c`.
+- `sdl/`      generic SDL2 backend: `platform_sdl.c`, `log_sdl.c`. Built by `../CMakeLists.txt`.
+- `build.sh`, `build.bat`, `cmake/mingw-w64-x86_64.cmake`: build scripts.
+
+PSP-only code inside shared files is under `#ifdef PSP` (defined by `psp/Makefile`, and by `common.h` when the
+compiler defines `__PSP__`). SDL-only code is under `PM2_SDL` (defined by CMake); today that is the
+`SDL.h` include in `main.c`, which maps `main` to `SDL_main`.
+
+## Building
+`./build.sh [all|win|psp|clean]`
+
+- psp: needs the PSPDEV toolchain (`psp-config` on PATH). Output: `EBOOT.PBP` in the project root.
+- win on Windows: install MSYS2, then in a MINGW64 shell
+  `pacman -S --needed mingw-w64-x86_64-gcc mingw-w64-x86_64-cmake mingw-w64-x86_64-ninja mingw-w64-x86_64-SDL2`.
+  `build.bat` starts that shell for you (set `MSYS2_ROOT` if MSYS2 is not in `C:\msys64`).
+- win cross-compiled from Linux/macOS: MinGW-w64 plus the SDL2 mingw development package; set `SDL2_MINGW_DIR`
+  to its `x86_64-w64-mingw32` folder.
+- Output: `pm2.exe` and `SDL2.dll` in the project root. Run it from there, or set `PM2_DATA` to the folder that
+  holds `LIBINDEX.DIR`.
+
+## Generic target controls
+Arrows = D-pad; Enter, Z or Space = CIRCLE (choose); X, Esc or Backspace = CROSS (cancel); Tab = START (skip);
+C, V, Q, E = TRIANGLE, SQUARE, L, R. F11 or Alt+Enter = full screen. F3 = 16:10 (like the PSP) or 4:3.
+Game controller: D-pad, B = CIRCLE, A = CROSS, Y = TRIANGLE, X = SQUARE, shoulders, Start, Back.
+
+## Adding a platform
+Implement every function in `src/platform.h` and `src/log.h` and add the file list to the build. Audio: open an
+output at `PMD_RATE`, 16-bit stereo, and call `pmd_mix(buf, frames)` from its thread or callback. The button
+bits are the `PM2_BTN_*` values.
+
+## Android (not done)
+`CMakeLists.txt` has an `ANDROID` branch that builds a shared library called `main`, which is what SDL's Android
+project template loads. It is an untested sketch. Still to do: take the SDL2 source into the Android template,
+decide where the game files live (`plat_data_dir` looks in the app's external storage folder, `data/`), and add
+touch input (nothing maps touches to buttons yet).
+
+## Not done in either target
+The split of the PSP code into `src/` and `psp/` and the SDL target are not compiled yet. The SDL backend has not been run; its key map, the 4:3 option and the audio callback
+are untested. The recompile indicator is unaffected by this slice (no game code was ported).

@@ -1,4 +1,4 @@
-/* platform.c - PSP: GU output of the 16-colour indexed screen, input, timing.
+/* platform_psp.c - native PSP backend of platform.h: GU output of the 16-colour indexed screen, input, timing.
  *
  * The 640x400 screen is kept as 8-bit indices. PSP textures are limited to 512x512, so the
  * screen is uploaded as two 320x400 T8 halves that share one 256-entry CLUT; palette changes
@@ -10,6 +10,8 @@
 #include "log.h"
 
 #include <pspkernel.h>
+#include <pspaudio.h>
+#include <pspiofilemgr.h>
 #include <pspdisplay.h>
 #include <pspctrl.h>
 #include <pspgu.h>
@@ -198,4 +200,81 @@ void plat_exit(void)
     sceGuDisplay(GU_FALSE);
     sceGuTerm();
     sceKernelExitGame();
+}
+
+/* ------------------------------------------------------------------ services for the shared core */
+
+/* the shared button bits are the PSP ones */
+typedef char chk_btn_cross[(PM2_BTN_CROSS == PSP_CTRL_CROSS) ? 1 : -1];
+typedef char chk_btn_circle[(PM2_BTN_CIRCLE == PSP_CTRL_CIRCLE) ? 1 : -1];
+typedef char chk_btn_start[(PM2_BTN_START == PSP_CTRL_START) ? 1 : -1];
+typedef char chk_btn_up[(PM2_BTN_UP == PSP_CTRL_UP) ? 1 : -1];
+typedef char chk_btn_down[(PM2_BTN_DOWN == PSP_CTRL_DOWN) ? 1 : -1];
+typedef char chk_btn_left[(PM2_BTN_LEFT == PSP_CTRL_LEFT) ? 1 : -1];
+typedef char chk_btn_right[(PM2_BTN_RIGHT == PSP_CTRL_RIGHT) ? 1 : -1];
+
+u32 plat_time_us(void) { return (u32)sceKernelGetSystemTimeLow(); }
+
+void plat_sleep_us(u32 us) { sceKernelDelayThread(us); }
+
+const char *plat_data_dir(void) { return NULL; }
+
+int plat_list_dir(const char *path, int (*cb)(const char *name, int is_dir, void *ud), void *ud)
+{
+    SceUID d = sceIoDopen(path);
+    SceIoDirent e;
+    if (d < 0) return -1;
+    memset(&e, 0, sizeof(e));
+    while (sceIoDread(d, &e) > 0) {
+        int stop = cb(e.d_name, (e.d_stat.st_attr & FIO_SO_IFDIR) != 0, ud);
+        memset(&e, 0, sizeof(e));
+        if (stop) break;
+    }
+    sceIoDclose(d);
+    return 0;
+}
+
+/* audio: a thread that pulls blocks from the music player and hands them to sceAudio */
+
+static s16 g_abuf[PMD_BLOCK * 2] __attribute__((aligned(64)));
+static volatile int g_arun;
+static volatile int g_aready;       /* 0 = starting, 1 = channel reserved, -1 = failed */
+static int g_athread = -1;
+
+static int audio_thread(SceSize args, void *argp)
+{
+    int ch;
+    (void)args;
+    (void)argp;
+    ch = sceAudioChReserve(PSP_AUDIO_NEXT_CHANNEL, PMD_BLOCK, PSP_AUDIO_FORMAT_STEREO);
+    if (ch < 0) { g_aready = -1; return 0; }
+    g_aready = 1;
+    while (g_arun) {
+        pmd_mix(g_abuf, PMD_BLOCK);
+        sceAudioOutputBlocking(ch, PSP_AUDIO_VOLUME_MAX, g_abuf);
+    }
+    sceAudioChRelease(ch);
+    return 0;
+}
+
+int plat_audio_open(void)
+{
+    int tries;
+    if (g_athread >= 0) return 0;
+    g_arun = 1;
+    g_aready = 0;
+    g_athread = sceKernelCreateThread("pmd_audio", audio_thread, 0x20, 0x10000, 0, NULL);
+    if (g_athread < 0) return -1;
+    sceKernelStartThread(g_athread, 0, NULL);
+    for (tries = 0; tries < 100 && g_aready == 0; tries++) sceKernelDelayThread(2000);
+    if (g_aready <= 0) { g_arun = 0; g_athread = -1; return -1; }
+    return 0;
+}
+
+void plat_audio_close(void)
+{
+    if (g_athread < 0) return;
+    g_arun = 0;
+    sceKernelDelayThread(80000);
+    g_athread = -1;
 }

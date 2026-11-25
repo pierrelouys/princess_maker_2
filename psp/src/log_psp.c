@@ -1,4 +1,4 @@
-/* log.c - file log with a watchdog thread that reports the current stage every 2 s. */
+/* log_psp.c - PSP implementation of log.h: file log with a watchdog thread that reports the current stage every 2 s. */
 #include <pspkernel.h>
 #include <pspiofilemgr.h>
 #include <stdarg.h>

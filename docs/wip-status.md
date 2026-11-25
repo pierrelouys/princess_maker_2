@@ -1,6 +1,20 @@
 # WIP status
 
-## Done (psp/src)
+## Two targets (this slice)
+The project now builds two ways from one shared game core:
+- `src/` shared core: interpreter, primitives, calendar, music synth, file access, drawing. No console SDK calls.
+- `psp/` native PSP target: `psp/Makefile`, `psp/src/platform_psp.c` (GU video, pad, timing, exit callback, sceAudio
+  thread, folder listing) and `psp/src/log_psp.c`. PSP-only code in shared files is behind `#ifdef PSP`
+  (`main.c` module info only).
+- `sdl/` generic target (SDL2; Windows 10 first, Android and others later): `sdl/platform_sdl.c`, `sdl/log_sdl.c`,
+  built through `CMakeLists.txt`.
+- `build.sh` / `build.bat` build both. The split and the SDL target are not compiled yet. See `docs/targets.md`.
+- The seam is `src/platform.h`. New there: `PM2_BTN_*` button bits (same values as the PSP ones),
+  `plat_time_us`, `plat_sleep_us`, `plat_data_dir`, `plat_list_dir`, `plat_audio_open/close`. `pmd.c` no longer
+  touches sceAudio; the platform audio thread or callback calls `pmd_mix()`.
+- Behaviour on the PSP is meant to be unchanged; the changes there are moves and the new indirection.
+
+## Done (src, shared core)
 - `fs.c`      LIBINDEX.DIR wildcard resolver (same rules as DSKCH2.ASM) + LBX member reader.
                Logic checked in a Python port: 1197/1204 members resolve to their own library
                (the 7 others are names duplicated across libraries; first match wins, as in the original).
@@ -8,7 +22,8 @@
                `tools/pt1_to_png.py` on all 771 PT1 members.
 - `gfx.c`     640x400 16-colour indexed screen, put/get/box/text, HSB palette records -> RGB, fade level.
                Font: 8x8 ASCII table found inside PM2.EXE, drawn 8x16 (stand-in; not confirmed as the in-game font).
-- `platform.c` PSP GU output (two 320x400 T8 textures + shared CLUT), pad, timing, exit callback.
+- `platform_psp.c` (psp/src) PSP GU output (two 320x400 T8 textures + shared CLUT), pad, timing, exit callback, audio thread.
+- `platform_sdl.c` (sdl/) SDL2 window with the 640x400 screen as one streaming texture, keyboard and game controller, 60 Hz pacing, audio callback.
 - `symtab.c`  Builtin symbol table read from PM2.EXE (English build has 327 names; data vs code by segment).
 - `bb.h`      Interpreter interface.
 

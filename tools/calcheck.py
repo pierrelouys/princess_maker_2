@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Host-side mirror of psp/src/calendar.c (WIDCLEND.ASM date rules), statement by statement.
+"""Host-side mirror of src/calendar.c (WIDCLEND.ASM date rules), statement by statement.
 
 Used by tests/test_calendar.py to check the rules without a PSP build. Keep it in step with calendar.c.
 """

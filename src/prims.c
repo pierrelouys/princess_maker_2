@@ -4,7 +4,6 @@
  * Argument convention (BBCTOOL*.ASM): numeric arguments fill AX,BX,CX,DX,SI,DI,BP,ES in
  * order; a quoted string argument goes to SI and takes no numeric slot.
  */
-#include <pspctrl.h>
 #include "bb.h"
 #include "fs.h"
 #include "gfx.h"
@@ -28,8 +27,8 @@ static void poll(void)
     u32 e;
     plat_frame();
     e = plat_pressed();
-    if (e & PSP_CTRL_START) g_skip = 1;
-    if (e & (PSP_CTRL_CROSS | PSP_CTRL_CIRCLE)) g_ok = 1;
+    if (e & PM2_BTN_START) g_skip = 1;
+    if (e & (PM2_BTN_CROSS | PM2_BTN_CIRCLE)) g_ok = 1;
 }
 
 static int timer_done(void) { return (int)(plat_ticks60() - g_t1) >= 0; }
@@ -368,11 +367,11 @@ static int cmd_window(void)
         int nr = g_cmd_row, nc = g_cmd_col, ns;
         plat_frame();
         e = plat_pressed();
-        if (e & PSP_CTRL_UP)    { if (nr > 0) nr--; }
-        if (e & PSP_CTRL_DOWN)  { if (nr < 2) nr++; }
+        if (e & PM2_BTN_UP)    { if (nr > 0) nr--; }
+        if (e & PM2_BTN_DOWN)  { if (nr < 2) nr++; }
         if (nr < 2) {
-            if (e & PSP_CTRL_LEFT)  nc = (nc + 3) % 4;
-            if (e & PSP_CTRL_RIGHT) nc = (nc + 1) % 4;
+            if (e & PM2_BTN_LEFT)  nc = (nc + 3) % 4;
+            if (e & PM2_BTN_RIGHT) nc = (nc + 1) % 4;
         }
         if (nr != g_cmd_row || nc != g_cmd_col) {
             ns = CMD_GRID[nr][nc];
@@ -381,7 +380,7 @@ static int cmd_window(void)
                 cmd_paint(sel);
             }
         }
-        if (e & PSP_CTRL_CIRCLE) done = sel;
+        if (e & PM2_BTN_CIRCLE) done = sel;
     }
     gfx_put(&back, CMD_X, CMD_Y0, 0);
     pat_free(&back);
@@ -949,11 +948,11 @@ static void slc_run(int allow_cancel)
         u32 e;
         plat_frame();
         e = plat_pressed();
-        if (e & PSP_CTRL_UP)   { sel = (sel + n - 1) % n; slc_draw(items, n, sel, x, y, w, h); }
-        if (e & PSP_CTRL_DOWN) { sel = (sel + 1) % n;     slc_draw(items, n, sel, x, y, w, h); }
-        if (e & PSP_CTRL_CIRCLE) result = sel;
-        if ((e & PSP_CTRL_CROSS) && allow_cancel) result = -1;
-        if (e & PSP_CTRL_START) g_skip = 1;
+        if (e & PM2_BTN_UP)   { sel = (sel + n - 1) % n; slc_draw(items, n, sel, x, y, w, h); }
+        if (e & PM2_BTN_DOWN) { sel = (sel + 1) % n;     slc_draw(items, n, sel, x, y, w, h); }
+        if (e & PM2_BTN_CIRCLE) result = sel;
+        if ((e & PM2_BTN_CROSS) && allow_cancel) result = -1;
+        if (e & PM2_BTN_START) g_skip = 1;
     }
     gfx_put(&back, x, y, 0);
     pat_free(&back);

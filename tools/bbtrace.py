@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Headless trace of a Princess BASIC script, mirroring psp/src/bb.c statement by statement.
+"""Headless trace of a Princess BASIC script, mirroring src/bb.c statement by statement.
 
 Run on the host to check that the interpreter logic in bb.c walks a script the way it should:
 every primitive call is printed with its argument registers. It stops at LOAD of another script.

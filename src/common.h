@@ -2,6 +2,11 @@
 #ifndef PM2_COMMON_H
 #define PM2_COMMON_H
 
+/* PSP-only code is behind #ifdef PSP (the PSP Makefile also defines it). */
+#if defined(__PSP__) && !defined(PSP)
+#define PSP 1
+#endif
+
 #include <stdint.h>
 #include <stddef.h>
 #include <stdio.h>

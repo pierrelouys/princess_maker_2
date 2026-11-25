@@ -1,7 +1,11 @@
+# Native PSP target. Shared game code is in ../src, PSP-only code in src/ here.
 TARGET = PM2PORT
-OBJS = src/fs.o src/pt1.o src/gfx.o src/font_fallback.o src/log.o src/platform.o src/symtab.o src/calendar.o src/game.o src/bb.o src/prims.o src/pmd.o src/loadscr.o src/main.o
+CORE = ../src
+CORE_OBJS = fs pt1 gfx font_fallback symtab calendar game bb prims pmd loadscr main
+OBJS = $(addprefix $(CORE)/,$(addsuffix .o,$(CORE_OBJS))) src/platform_psp.o src/log_psp.o
 
-CFLAGS = -O2 -G0 -Wall -Wextra -std=c99
+INCDIR = $(CORE)
+CFLAGS = -O2 -G0 -Wall -Wextra -std=c99 -DPSP=1
 CXXFLAGS = $(CFLAGS) -fno-exceptions -fno-rtti
 ASFLAGS = $(CFLAGS)
 # PSPSDK build.mak/specs already link -lpspuser and -lpsputility.
