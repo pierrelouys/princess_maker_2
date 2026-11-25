@@ -12,4 +12,9 @@ int  fs_init(const char *dir);                 /* dir ends with '/'; 0 = ok */
 u8  *fs_read(const char *name, u32 *size);     /* "OPN01L.PT1" etc; malloc'd or NULL */
 u8  *fs_read_loose(const char *name, u32 *size);
 
+/* Start-up pass of the original ("reading data"): opens every .LBX in the data folder, reads its directory and
+ * calls cb for each member name, library by library. Returns the number of members, or -1 if the folder
+ * cannot be listed. Later fs_read calls then find every library already open. */
+int  fs_preload(void (*cb)(const char *name));
+
 #endif

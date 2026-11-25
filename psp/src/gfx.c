@@ -5,6 +5,17 @@
 extern const u8 g_font_fallback[96 * 8];
 static u8 g_font[96 * 8];
 static int g_font_ok;
+
+/* The 640x400 screen is drawn onto the 480x272 PSP display at about 0.68x with linear filtering, so an
+ * 8 px cell is about 5 px wide. In the stock glyphs the middle stem of m and w is one pixel between one
+ * pixel gaps and vanishes, so m reads as n. Stem pattern 01101101 keeps all three stems visible. */
+static void font_patch(void)
+{
+    static const u8 GM[8] = { 0x00, 0x00, 0x7F, 0x6D, 0x6D, 0x6D, 0x6D, 0x00 };
+    static const u8 GW[8] = { 0x00, 0x00, 0x6D, 0x6D, 0x6D, 0x6D, 0x7F, 0x00 };
+    memcpy(g_font + ('m' - 0x20) * 8, GM, 8);
+    memcpy(g_font + ('w' - 0x20) * 8, GW, 8);
+}
 u8  gfx_fb[GFX_H][GFX_W];
 u32 gfx_clut[256] __attribute__((aligned(16)));
 int gfx_dirty = 1;
@@ -45,6 +56,7 @@ void gfx_init(void)
     memset(gfx_fb, 0, sizeof(gfx_fb));
     gfx_default_palette();
     memcpy(g_font, g_font_fallback, sizeof(g_font));    /* text works before any game file is read */
+    font_patch();
     g_font_ok = 1;
 }
 
@@ -200,6 +212,7 @@ int font_load(const char *exe_name)
     for (i = 8; i + 8 * 96 <= n; i++) {
         if (d[i] == BANG[0] && memcmp(d + i, BANG, 8) == 0 && memcmp(d + i + 32 * 8, CAPA, 8) == 0) {
             memcpy(g_font, d + i - 8, sizeof(g_font));
+            font_patch();
             g_font_ok = 1;
             found = 1;
             break;

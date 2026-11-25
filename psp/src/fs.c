@@ -264,3 +264,46 @@ u8 *fs_read(const char *name, u32 *size)
     plog("fs_read '%s': not found in a library, trying loose file", up);
     return fs_read_loose(up, size);
 }
+
+static int cmp_lib(const void *a, const void *b) { return strcmp((const char *)a, (const char *)b); }
+
+int fs_preload(void (*cb)(const char *name))
+{
+    char dir[192];
+    char names[MAX_LIBS][12];
+    SceUID d;
+    SceIoDirent e;
+    size_t l = strlen(g_dir);
+    int nn = 0, i, k, total = 0;
+
+    if (l >= sizeof(dir)) return -1;
+    memcpy(dir, g_dir, l + 1);
+    if (l > 1 && dir[l - 1] == '/' && dir[l - 2] != ':') dir[l - 1] = 0;
+    d = sceIoDopen(dir);
+    if (d < 0) { plog("fs_preload: cannot list '%s' (0x%08X)", dir, (unsigned)d); return -1; }
+    memset(&e, 0, sizeof(e));
+    while (sceIoDread(d, &e) > 0 && nn < MAX_LIBS) {
+        size_t n = strlen(e.d_name);
+        if (!(e.d_stat.st_attr & FIO_SO_IFDIR) && n > 4 && n <= 11 &&
+            toupper((unsigned char)e.d_name[n - 4]) == '.' && toupper((unsigned char)e.d_name[n - 3]) == 'L' &&
+            toupper((unsigned char)e.d_name[n - 2]) == 'B' && toupper((unsigned char)e.d_name[n - 1]) == 'X') {
+            for (k = 0; k < (int)n - 4; k++) names[nn][k] = (char)toupper((unsigned char)e.d_name[k]);
+            names[nn][n - 4] = 0;
+            nn++;
+        }
+        memset(&e, 0, sizeof(e));
+    }
+    sceIoDclose(d);
+    qsort(names, (size_t)nn, sizeof(names[0]), cmp_lib);
+
+    for (i = 0; i < nn; i++) {
+        Lib *L = open_lib(names[i]);
+        if (!L) continue;
+        for (k = 0; k < L->n; k++) {
+            if (cb) cb(L->ent[k].name);
+            total++;
+        }
+    }
+    plog("fs_preload: %d libraries listed, %d members", nn, total);
+    return total;
+}

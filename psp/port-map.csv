@@ -1,0 +1,25 @@
+kind,name,ported_in,status,note
+asm,PM2/KOSO/BBCOMPIL.ASM,bb.c,partial,interpreter runs script text directly; no debugger or compile pass
+asm,PM2/KOSO/BBUNLOCK.ASM,bb.c,partial,script unlock and LZ unwrap
+asm,PM2/KOSO/BBSYMBL.ASM,symtab.c,partial,names and kinds from PM2.EXE; bindings by name
+asm,PM2/KOSO/BBCTOOL.ASM,prims.c,partial,SLCT SLCTX SLCPOS TXT TIMER etc
+asm,PM2/KOSO/BBCTOOL2.ASM,game.c,partial,FFDISK only
+asm,PM2/KOSO/BBCTOOL3.ASM,prims.c,partial,part of the primitive set
+asm,PM2/KOSO/BBTEXT.ASM,prims.c,partial,text printing in windows
+asm,PM2/KOSO/DMUSIC.ASM,pmd.c,partial,PLAY and MUSIC 1 2 8 only
+asm,PM2/KOSO2/RANDAM.ASM,game.c,full,same scaling; shuffled bag instead of QRDGET
+asm,PM2/KOSO4/PICTUER.ASM,prims.c,partial,pattern banks and put; girl face names
+asm,PM2/KOSO4/WIDCLEND.ASM,calendar.c,partial,date rules done; calendar window not drawn
+asm,PM2/KOSO4/WIDFACE.ASM,prims.c,partial,girl face only
+asm,PM2/KOSO4/WIDSLCT.ASM,prims.c,partial,plain native selection window
+asm,PM2/KOSO4/WIDTEXT.ASM,prims.c,partial,text window frame and text; no feed timer
+asm,PM2/KOSO6/UNITSTR.ASM,prims.c,partial,plain digits instead of full-width padded text
+asm,PM2/KOSO6/PARACALC.ASM,game.c,partial,GOLDADD only
+asm,PM2/KOSO10/MAINLP.ASM,prims.c,partial,ending child functions 5 6 9 10 11 14 15 16 17
+asm,PM2/KOSO11/MAINLP.ASM,prims.c,partial,DSKTOOL child: 1 101 102 201 202 203
+asm,PM2/KOSO11/WIDCMND.ASM,prims.c,partial,command window without mouse
+prim,PIC,prims.c,partial,functions 15 16 18 19 of 1..19
+prim,PARC,prims.c,partial,functions 1 2 3 4 only
+prim,MUSIC,game.c,partial,no sound effects (MUSIC 6)
+prim,GOLDADD,game.c,full,the unimplemented note is only an error guard
+prim,STRCOPY,game.c,full,the unimplemented note is only an error guard

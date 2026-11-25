@@ -34,6 +34,8 @@ int  bb_running(void);
 const char *bb_script_name(void);
 const char *bb_last_unimplemented(void);
 int  bb_unimplemented_count(void);
+void bb_note_unimplemented(const char *what);   /* a primitive (or part of one) that is not ported yet */
+int  bb_arg_addr(int slot);                      /* variable word address behind argument slot 0..7, or -1 */
 
 /* hooks implemented by the primitive layer */
 void host_print_line(const u8 *s, int n);   /* "..." statement: print, then line feed */

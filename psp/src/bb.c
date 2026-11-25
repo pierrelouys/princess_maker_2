@@ -316,6 +316,12 @@ const char *bb_script_name(void) { return g_name; }
 const char *bb_last_unimplemented(void) { return g_unimpl; }
 int bb_unimplemented_count(void) { return g_unimpl_n; }
 
+void bb_note_unimplemented(const char *what)
+{
+    snprintf(g_unimpl, sizeof(g_unimpl), "%s", what ? what : "?");
+    g_unimpl_n++;
+}
+
 void bb_stop(const char *why)
 {
     snprintf(g_reason, sizeof(g_reason), "%s", why ? why : "");
@@ -563,10 +569,17 @@ static int bskp(int L)
 
 /* ------------------------------------------------------------------ statements */
 
+/* Word address of the variable each argument slot was read from (-1 = number or no variable).
+ * String primitives (STRCOPY, TXA) need the address of a text buffer, not its first word. */
+static int g_argaddr[8];
+
+int bb_arg_addr(int slot) { return (slot >= 0 && slot < 8) ? g_argaddr[slot] : -1; }
+
 /* arguments of a call: numbers/variables fill AX,BX,CX,... ; quoted strings go to SI */
 static int call_args(Cur *c)
 {
-    int k = 0;
+    int k = 0, i;
+    for (i = 0; i < 8; i++) g_argaddr[i] = -1;
     skipsp(c);
     if (c->p >= c->n || c->s[c->p] != '(') return 0;
     c->p++;
@@ -584,9 +597,15 @@ static int call_args(Cur *c)
             continue;
         }
         {
-            int v;
+            int v, va = -1, save = c->p;
+            char sy[32];
+            if (getsym(c, sy, sizeof(sy)) && !is_num(sy)) {
+                int base = var_addr(sy), off = 0;
+                if (base >= 0 && parse_dim(c, &off) == 0) va = base + off;
+            }
+            c->p = save;
             if (operand(c, &v)) return -1;
-            if (k < 8) g_var[k] = (s16)v;
+            if (k < 8) { g_var[k] = (s16)v; g_argaddr[k] = va; }
             k++;
         }
     }

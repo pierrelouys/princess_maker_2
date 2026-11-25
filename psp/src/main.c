@@ -1,4 +1,4 @@
-/* main.c - PSP entry point: initialise, show the title splash, run OPENING.TXT. */
+/* main.c - PSP entry point: initialise, then run PARAINIT.TXT (titles, setup, opening, first month). */
 #include <pspkernel.h>
 #include <unistd.h>
 #include "log.h"
@@ -10,6 +10,7 @@
 #include "symtab.h"
 #include "bb.h"
 #include "prims.h"
+#include "loadscr.h"
 
 PSP_MODULE_INFO("PM2PORT", 0, 1, 0);
 PSP_MAIN_THREAD_ATTR(THREAD_ATTR_USER);
@@ -17,6 +18,7 @@ PSP_MAIN_THREAD_ATTR(THREAD_ATTR_USER);
 /* Message screen using the ROM-derived 8x16 font. Used for start-up and end-of-slice notes. */
 static void note(const char *l1, const char *l2)
 {
+    loadscr_release();
     gfx_clear(0);
     gfx_default_palette();
     gfx_set_fade(256, 0);
@@ -25,42 +27,12 @@ static void note(const char *l1, const char *l2)
     plat_frame();
 }
 
-/* Title picture: TITLE3L and TITLE3R are the two halves of one 640x400 image. */
-static void splash(void)
+/* START.TXT hands two values to PARAINIT in C1 and C2 (1 = new session, 0 = no skip). */
+static void set_start_values(void)
 {
-    static Bank b;
-    int i;
-    u8 rgb[16][3];
-
-    bank_clear(&b);
-    {
-        static const char *HALF[2] = { "TITLE3L.PT1", "TITLE3R.PT1" };
-        for (i = 0; i < 2; i++) {
-            u32 n = 0;
-            u8 *d = fs_read(HALF[i], &n);
-            int brc;
-            if (!d) { plog("splash: %s not readable, skipping splash", HALF[i]); return; }
-            brc = bank_append(&b, d, n);
-            plog("splash: %s size=%u bank_append rc=%d npat=%d npal=%d", HALF[i], (unsigned)n, brc, b.npat, b.npal);
-            free(d);
-        }
-    }
-    if (b.npat < 1) { plog("splash: no patterns, skipping"); return; }
-    plog("splash: drawing %d patterns", b.npat);
-
-    gfx_clear(0);
-    gfx_set_fade(0, 0);
-    if (b.npal > 0) { gfx_hsb_palette(b.pal[0].hsb, rgb); gfx_palette_set(rgb); }
-    else gfx_default_palette();
-    for (i = 0; i < b.npat; i++) gfx_put(&b.pat[i], b.pat[i].xb * 8, b.pat[i].y, 0);
-
-    for (i = 1; i <= 20; i++) { gfx_set_fade(256 * i / 20, 0); plat_frame(); }
-    prims_wait_button(60 * 4);
-    for (i = 19; i >= 0; i--) { gfx_set_fade(256 * i / 20, 0); plat_frame(); }
-    bank_clear(&b);
-    gfx_clear(0);
-    gfx_default_palette();
-    gfx_set_fade(256, 0);
+    const Sym *c1 = symtab_find("C1"), *c2 = symtab_find("C2");
+    if (c1 && c1->is_data) g_var[c1->addr] = 1;
+    if (c2 && c2->is_data) g_var[c2->addr] = 0;
 }
 
 int main(void)
@@ -91,6 +63,9 @@ int main(void)
     log_stage("font_load");
     rc = font_load("PM2.EXE");
     plog("main: font_load rc=%d ready=%d", rc, font_ready());
+    /* the original's start-up screen: names of the library members, shown while everything is read */
+    loadscr_begin();
+    fs_preload(loadscr_name);
     log_stage("symtab_load");
     rc = symtab_load("PM2.EXE");
     plog("main: symtab_load rc=%d nsym=%d unbound_before_bind=%d", rc, g_nsym, rc ? -1 : symtab_unbound());
@@ -106,13 +81,12 @@ int main(void)
     prims_init();
     bb_init();
     plog("main: prims_init done, unbound=%d", symtab_unbound());
-    log_stage("splash");
-    splash();
-    plog("main: splash returned");
-
+    /* PARAINIT shows the three title pictures itself, sets up the starting date and the daughter, and
+     * continues with OPENING and then MAINEVNT. */
+    set_start_values();
     log_stage("bb_load");
-    rc = bb_load("OPENING");
-    plog("main: bb_load(OPENING) rc=%d", rc);
+    rc = bb_load("PARAINIT");
+    plog("main: bb_load(PARAINIT) rc=%d", rc);
     if (rc == 0) {
         log_stage("bb_run");
         bb_run();
@@ -120,13 +94,18 @@ int main(void)
              bb_stop_reason(), bb_unimplemented_count(), bb_last_unimplemented());
     }
 
-    /* The opening hands over to MAINEVNT, which this slice does not run yet. */
+    /* The run ends at the first script that is not wired up yet (see WIRED in prims.c). */
     {
         const char *why = bb_stop_reason();
-        if (why && strcmp(why, "end of script") != 0 && strncmp(why, "MAINEVNT", 8) != 0)
-            note("The opening stopped early:", why);
-        else
-            note("End of the opening.", "The main game is not part of this build yet.");
+        char l2[96];
+        if (why && strcmp(why, "end of script") != 0 && strcmp(why, "END") != 0 && !strchr(why, ' ')) {
+            snprintf(l2, sizeof(l2), "Next script to port: %s", why);
+            note("The game reached the end of the ported part.", l2);
+        } else if (why && *why) {
+            note("The run stopped:", why);
+        } else {
+            note("End of the ported part.", "The main game is not part of this build yet.");
+        }
     }
     log_stage("final_note");
     plog("main: final note shown, waiting");
