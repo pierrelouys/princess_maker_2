@@ -32,6 +32,19 @@ compiler defines `__PSP__`). SDL-only code is under `PM2_SDL` (defined by CMake)
 - Output: `pm2.exe` and `SDL2.dll` in the project root. Run it from there, or set `PM2_DATA` to the folder that
   holds `LIBINDEX.DIR`.
 
+## PSPLINK
+`./build.sh psplink` or `tools/psplink/run.sh [--build-only]` (PSP target only; docs in `tools/psplink/README.md`): compiles the PSP
+objects once (`make -C psp objs`, `-j$(nproc)`), links a PRX (PSPSDK PRX linker script) and a plain ELF -> `EBOOT.PBP` from the same
+objects (only the link step differs), and stages `PM2_PSP/` = `host0:/`: `PM2PORT.prx`, `PM2PORT.elf` (symbols), `EBOOT.PBP`,
+`README.md`, `data/`. Without `--build-only` it starts `usbhostfs_pc`, does `cd host0:/` (the game finds `data/` through cwd),
+`ldstart host0:/PM2PORT.prx` and follows `pm2_log.txt`. `tools/psplink/attach-psp-wsl.ps1` (WSL2 USB passthrough) stays.
+Not compiled or run yet.
+
+## Settings and diagnostics
+`PM2PORT.CFG` (plain text, relative path, next to the EBOOT / PRX / exe): `audio=fm|sas`, `log=on|off`; the title menu's Settings
+window edits it. With `log=on` the PSP build writes `pm2_log.txt` and one `[PM2-DIAG] perf:` line per second (fps, ms/frame per
+cost centre adding up to the total, free memory); see `docs/wip-status.md`.
+
 ## Generic target controls
 Arrows = D-pad; Enter, Z or Space = CIRCLE (choose); X, Esc or Backspace = CROSS (cancel); Tab = START (skip);
 C, V, Q, E = TRIANGLE, SQUARE, L, R. F11 or Alt+Enter = full screen. F3 = 16:10 (like the PSP) or 4:3.

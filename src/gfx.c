@@ -1,4 +1,5 @@
 /* gfx.c - software drawing into the indexed frame buffer. */
+#include "perf.h"
 #include "gfx.h"
 #include "fs.h"
 #include "gaiji.h"
@@ -17,7 +18,7 @@ static void font_patch(void)
     memcpy(g_font + ('m' - 0x20) * 8, GM, 8);
     memcpy(g_font + ('w' - 0x20) * 8, GW, 8);
 }
-u8  gfx_fb[GFX_H][GFX_W];
+u8  gfx_fb[GFX_H][GFX_W] __attribute__((aligned(16)));   /* the PSP GE reads it directly as a texture */
 u32 gfx_clut[256] __attribute__((aligned(16)));
 int gfx_dirty = 1;
 
@@ -132,13 +133,13 @@ void gfx_hsb_palette(const u16 hsb[48], u8 out[16][3])
     }
 }
 
-void gfx_clear(int color)
+static void gfx_clear_impl(int color)
 {
     memset(gfx_fb, color & 15, sizeof(gfx_fb));
     gfx_dirty = 1;
 }
 
-void gfx_put(const Pat *p, int x, int y, int masked)
+static void gfx_put_impl(const Pat *p, int x, int y, int masked)
 {
     int w, row, col, x0, x1, y0, y1;
     if (!p || !p->pix) return;
@@ -161,7 +162,7 @@ void gfx_put(const Pat *p, int x, int y, int masked)
     gfx_dirty = 1;
 }
 
-int gfx_get(Pat *out, int x_px, int y, int w_px, int h)
+static int gfx_get_impl(Pat *out, int x_px, int y, int w_px, int h)
 {
     int row;
     memset(out, 0, sizeof(*out));
@@ -181,7 +182,7 @@ int gfx_get(Pat *out, int x_px, int y, int w_px, int h)
     return 0;
 }
 
-void gfx_box(int x1, int y1, int x2, int y2, int color)
+static void gfx_box_impl(int x1, int y1, int x2, int y2, int color)
 {
     int y, x;
     if (x1 > x2) { int t = x1; x1 = x2; x2 = t; }
@@ -193,6 +194,41 @@ void gfx_box(int x1, int y1, int x2, int y2, int color)
     for (y = y1; y <= y2; y++)
         for (x = x1; x <= x2; x++) gfx_fb[y][x] = (u8)(color & 15);
     gfx_dirty = 1;
+}
+
+static void gfx_text_impl(int x, int y, const char *s, int color, int outline);   /* defined with the font code below */
+
+void gfx_clear(int color) { PERF_ENTER(PF_BLIT); gfx_clear_impl(color); PERF_LEAVE(); }
+
+void gfx_put(const Pat *p, int x, int y, int masked)
+{
+    PERF_ENTER(PF_BLIT);
+    if (p && p->pix) { PERF_COUNT(PC_BLITS, 1); PERF_COUNT(PC_PIXELS, (u32)(p->wb * 8) * (u32)p->h); }
+    gfx_put_impl(p, x, y, masked);
+    PERF_LEAVE();
+}
+
+int gfx_get(Pat *out, int x_px, int y, int w_px, int h)
+{
+    int r;
+    PERF_ENTER(PF_BLIT);
+    r = gfx_get_impl(out, x_px, y, w_px, h);
+    PERF_LEAVE();
+    return r;
+}
+
+void gfx_box(int x1, int y1, int x2, int y2, int color)
+{
+    PERF_ENTER(PF_BLIT);
+    gfx_box_impl(x1, y1, x2, y2, color);
+    PERF_LEAVE();
+}
+
+void gfx_text(int x, int y, const char *s, int color, int outline)
+{
+    PERF_ENTER(PF_TEXT);
+    gfx_text_impl(x, y, s, color, outline);
+    PERF_LEAVE();
 }
 
 void gfx_hline(int x1, int x2, int y, int color) { gfx_box(x1, y, x2, y, color); }
@@ -281,7 +317,7 @@ int gfx_text_w(const char *s)
     return w;
 }
 
-void gfx_text(int x, int y, const char *s, int color, int outline)
+static void gfx_text_impl(int x, int y, const char *s, int color, int outline)
 {
     int cx = x;
     const char *p;

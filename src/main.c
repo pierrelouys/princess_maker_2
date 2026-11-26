@@ -17,6 +17,7 @@
 #include "bb.h"
 #include "prims.h"
 #include "loadscr.h"
+#include "settings.h"
 
 #ifdef PSP
 PSP_MODULE_INFO("PM2PORT", 0, 1, 0);
@@ -50,6 +51,7 @@ int main(int argc, char **argv)
 
     (void)argc;
     (void)argv;
+    settings_load();                    /* PM2PORT.CFG (relative path); before log_init: it holds log=on/off */
     log_init();
     plog("main: start");
     log_stage("plat_init");

@@ -5,6 +5,7 @@
  *   type 2 = four bit-planes, type 3 = mask plane (or a 4-plane image), type 4 = palette.
  *   Plane layout: byte_x * height + y; bit 7 is the leftmost pixel.
  */
+#include "perf.h"
 #include "pt1.h"
 
 #define HDR 12
@@ -92,7 +93,7 @@ static int rec_add(Bank *b, int kind, int idx)
     return 0;
 }
 
-int bank_append(Bank *b, const u8 *data, u32 len)
+static int bank_append_impl(Bank *b, const u8 *data, u32 len)
 {
     u32 off = 0;
     u8 *pend_mask = NULL;
@@ -187,6 +188,15 @@ int bank_append(Bank *b, const u8 *data, u32 len)
     }
     free(pend_mask);
     return rc;
+}
+
+int bank_append(Bank *b, const u8 *data, u32 len)
+{
+    int r;
+    PERF_ENTER(PF_PT1);
+    r = bank_append_impl(b, data, len);
+    PERF_LEAVE();
+    return r;
 }
 
 int bank_add_pat(Bank *b, Pat *p)

@@ -22,6 +22,7 @@
 #include "namein.h"
 #include "dsksel.h"
 #include "log.h"
+#include "settings.h"
 
 static void win_flush_all(void);     /* text windows: lay out a word that is still being collected */
 
@@ -1154,10 +1155,11 @@ static void slc_draw(char items[][SLC_ITEM], int n, int sel, int x, int y, int w
     }
 }
 
-/* Settings window, reached from the title menu (the script knows nothing about it). One row so far: the music the
- * game plays. On the PSP it toggles between the P.M.D. FM synth and General MIDI through sceSasCore; on other
- * targets only the FM synth exists, so the row just says so. */
-#define SET_ROWS 2
+/* Settings window, reached from the title menu (the script knows nothing about it). Rows: the music the game plays
+ * (on the PSP it toggles between the P.M.D. FM synth and General MIDI through sceSasCore; on other targets only the
+ * FM synth exists, so the row just says so), logging on/off (pm2_log.txt and the perf lines), Back. Every change is
+ * saved to PM2PORT.CFG (settings.h). */
+#define SET_ROWS 3
 static const char *set_music_text(void)
 {
     return music_mode() == MUSIC_SAS ? "Music: General MIDI (PSP SAS)" : "Music: P.M.D. FM synth";
@@ -1168,7 +1170,8 @@ static void settings_draw(int sel, int x, int y, int w, int h)
     int i;
     const char *rows[SET_ROWS];
     rows[0] = set_music_text();
-    rows[1] = "Back";
+    rows[1] = log_enabled() ? "Logging: On" : "Logging: Off";
+    rows[2] = "Back";
     gfx_box(x, y, x + w - 1, y + h - 1, WIN_EDGE);
     gfx_box(x + 2, y + 2, x + w - 3, y + h - 3, WIN_BG);
     gfx_text(x + 12, y + 8, "Settings", WIN_TEXT, 0);
@@ -1197,7 +1200,12 @@ static void settings_menu(void)
         if (sel == 0 && (e & (PM2_BTN_LEFT | PM2_BTN_RIGHT | PM2_BTN_CIRCLE)) && music_sas_available()) {
             music_set_mode(music_mode() == MUSIC_SAS ? MUSIC_FM : MUSIC_SAS);
             settings_draw(sel, x, y, w, h);
-        } else if (sel == 1 && (e & PM2_BTN_CIRCLE)) {
+        } else if (sel == 1 && (e & (PM2_BTN_LEFT | PM2_BTN_RIGHT | PM2_BTN_CIRCLE))) {
+            log_set_enabled(!log_enabled());
+            g_set.log = log_enabled();
+            settings_save();
+            settings_draw(sel, x, y, w, h);
+        } else if (sel == 2 && (e & PM2_BTN_CIRCLE)) {
             done = 1;
         }
         if (e & PM2_BTN_CROSS) done = 1;

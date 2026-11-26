@@ -25,4 +25,6 @@ PSP-only code is behind `#ifdef PSP` or lives in `psp/`.
 Build: `./build.sh` (both), `./build.sh win`, `./build.sh psp`; on Windows `build.bat` (needs MSYS2, see the
 comments in the script). Results land in the project root, next to `data/`. Details: `docs/targets.md`.
 
+PSPLINK (PSP only): `./tools/psplink/run.sh` builds the PRX and EBOOT from the same objects and stages `PM2_PSP/`; see `tools/psplink/README.md`.
+
 Several agents work on this repo in parallel. Who owns what, and the rules for shared files: `docs/AGENTS.md`.

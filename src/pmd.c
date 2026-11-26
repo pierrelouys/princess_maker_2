@@ -35,6 +35,7 @@
  */
 #include <math.h>
 #include "pmd.h"
+#include "perf.h"
 #include "fs.h"
 #include "platform.h"
 
@@ -45,6 +46,7 @@
 #define MAXTONE  48
 #define ATT_MAX  511                /* envelope attenuation units of 0.1875 dB, like the OPL */
 #define TICK_DIV 1                  /* timer IRQs per music tick; see the header comment */
+#define MOD_CYCLES 4.0f             /* phase swing of operator 2 at full modulator output, in cycles (see voice_block) */
 
 /* ------------------------------------------------------------------ command lengths */
 
@@ -306,8 +308,12 @@ static void voice_block(Voice *v, float *out)
         if (v->pt.cnt) {                /* additive: both operators are heard */
             i1 = (int)((v->ph[1] + 16.0f) * 1024.0f) & 1023;
             y = (o0 + g_sin[i1] * a1) * 0.7f;
-        } else {                        /* operator 1 modulates operator 2; full scale = 2 cycles */
-            i1 = (int)((v->ph[1] + o0 * 2.0f + 16.0f) * 1024.0f) & 1023;
+        } else {                        /* operator 1 modulates operator 2; full scale = 4 cycles (MOD_CYCLES) */
+            /* The OPL adds the modulator's output (peak 4084, the exp ROM output) straight onto the 10-bit
+             * carrier phase (1024 steps per cycle): 4084 / 1024 = 4 cycles. With 2 cycles the upper partials
+             * were 4 to 8 dB too weak against a recording of the real game (1.2 to 9.6 kHz, P3.M), and the
+             * timbre sounded dull. The feedback table FBS already assumes the same scale (FB 7 = 4 pi). */
+            i1 = (int)((v->ph[1] + o0 * MOD_CYCLES + 16.0f) * 1024.0f) & 1023;
             o1 = g_sin[i1] * a1;
             y = o1;
         }
@@ -368,6 +374,18 @@ typedef struct {
 
 static Song g_song;
 static volatile int g_playing;
+
+/* MUSIC(2): the driver's fade-out. PMDL keeps a fade value f (0..255, 0x14F1); every part volume is scaled by
+ * (256 - f) / 256 before it becomes the carrier total level (0x9D5..0x9E0). FADEOUT sets the speed (the game uses 3,
+ * DMUSIC.ASM FO_SPEED); every 8th call of the 28 Hz timer routine at 0x1318 (0xCF6) adds the speed to f, and when f
+ * overflows the song is stopped. That is 85 steps and about 12 s at the rate measured on a recording of the real game
+ * (P3.M faded from 12.2 s to 24.3 s). The port used a flat 1.5 s amplitude ramp before. */
+#define FO_SPEED   3
+#define FO_STEP_HZ 7.0f
+static int   g_fo;                  /* fade value f */
+static int   g_fo_on;               /* a fade is running */
+static float g_fo_acc;              /* samples since the last step */
+static int fo_vol(int vol) { return (vol * (256 - g_fo)) >> 8; }
 
 static int rd16(const u8 *d, int p) { return d[p] | (d[p + 1] << 8); }
 
@@ -435,7 +453,8 @@ static int part_note_vol(Part *p)
 {
     int vol = p->vol - p->onedn;
     p->onedn = 0;
-    return vol < 0 ? 0 : vol;
+    if (vol < 0) vol = 0;
+    return fo_vol(vol);
 }
 
 static void part_keyon(Song *s, Part *p)
@@ -803,23 +822,21 @@ static volatile int   g_req_id;
 static int            g_started;          /* audio output is open */
 static int            g_cur_id;           /* main-thread view of the track last requested */
 
-static float g_fade;                      /* remaining fade samples, 0 = none */
-static float g_fade_len;
 
 static void apply_request(void)
 {
     int r = g_req;
     if (r == REQ_NONE) return;
     if (r == REQ_PLAY) {
-        g_fade = 0.0f;
+        g_fo = 0; g_fo_on = 0; g_fo_acc = 0.0f;
         if (song_load(&g_song, g_req_data, g_req_size, g_req_id) == 0) g_playing = 1;
         else g_playing = 0;
     } else if (r == REQ_STOP) {
         song_unload(&g_song);
-        g_fade = 0.0f;
+        g_fo = 0; g_fo_on = 0; g_fo_acc = 0.0f;
         g_playing = 0;
     } else if (r == REQ_FADE) {
-        if (g_playing) { g_fade_len = (float)SR * 1.5f; g_fade = g_fade_len; }
+        if (g_playing && !g_fo_on) { g_fo_on = 1; g_fo_acc = 0.0f; }
     }
     g_req = REQ_NONE;
 }
@@ -833,7 +850,6 @@ static void render(s16 *out, int n)
     if (g_efc_req) { int e = g_efc_req - 1; g_efc_req = 0; efc_start(e); }
 
     for (i = 0; i < n; i += SUB) {
-        float g0 = 1.0f, g1 = 1.0f;
 
         for (j = 0; j < SUB; j++) { mix[j] = 0.0f; emix[j] = 0.0f; }
 
@@ -852,11 +868,16 @@ static void render(s16 *out, int n)
                 if (s->part[k].v.on) alive_voice = 1;
             }
 
-            if (g_fade > 0.0f) {
-                g0 = g_fade / g_fade_len;
-                g_fade -= (float)SUB;
-                g1 = g_fade > 0.0f ? g_fade / g_fade_len : 0.0f;
-                if (g_fade <= 0.0f) { song_unload(s); g_playing = 0; g_fade = 0.0f; }
+            if (g_fo_on) {
+                g_fo_acc += (float)SUB;
+                while (g_fo_acc >= (float)SR / FO_STEP_HZ) {
+                    g_fo_acc -= (float)SR / FO_STEP_HZ;
+                    g_fo += FO_SPEED;
+                    if (g_fo > 255) break;
+                }
+                if (g_fo > 255) { song_unload(s); g_playing = 0; g_fo = 0; g_fo_on = 0; }
+                else for (k = 0; k < NPARTS; k++)       /* the new volume reaches the notes that are sounding (0x9E2) */
+                    if (s->part[k].v.on) voice_levels(&s->part[k].v, fo_vol(clampv(s->part[k].vol)));
             } else if (!alive_part) {
                 s->tail += SUB;
                 if (!alive_voice || s->tail > SR * 3) { song_unload(s); g_playing = 0; }
@@ -866,7 +887,7 @@ static void render(s16 *out, int n)
         efc_block(emix);                    /* effects are not part of the song fade */
 
         for (j = 0; j < SUB; j++) {
-            float m = (mix[j] * (g0 + (g1 - g0) * ((float)j / (float)SUB)) + emix[j]) * 0.22f;
+            float m = (mix[j] + emix[j]) * 0.22f;
             int v;
             if (m > 1.0f) m = 1.0f;
             if (m < -1.0f) m = -1.0f;
@@ -892,7 +913,9 @@ void pmd_mix(s16 *out, int frames)
 static int post(int req, u8 *data, int size, int id)
 {
     int tries;
+    PERF_ENTER(PF_AUDIO_SYNC);
     for (tries = 0; tries < 200 && g_req != REQ_NONE; tries++) plat_sleep_us(2000);
+    PERF_LEAVE();
     if (g_req != REQ_NONE) { free(data); return -1; }
     g_req_data = data;
     g_req_size = size;
@@ -958,6 +981,8 @@ void pmd_effect(int n)
 {
     int tries;
     if (!pmd_enabled() || !efc_load()) return;
+    PERF_ENTER(PF_AUDIO_SYNC);
     for (tries = 0; tries < 200 && g_efc_req != 0; tries++) plat_sleep_us(2000);
+    PERF_LEAVE();
     g_efc_req = n + 1;
 }

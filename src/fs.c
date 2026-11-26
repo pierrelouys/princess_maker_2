@@ -1,4 +1,5 @@
 /* fs.c - LIBINDEX.DIR resolver and LBX member reader. */
+#include "perf.h"
 #include "fs.h"
 #include "log.h"
 #include "platform.h"
@@ -26,7 +27,7 @@ static int  g_nlibs;
 static u16 rd16(const u8 *p) { return (u16)(p[0] | (p[1] << 8)); }
 static u32 rd32(const u8 *p) { return (u32)p[0] | ((u32)p[1] << 8) | ((u32)p[2] << 16) | ((u32)p[3] << 24); }
 
-u8 *fs_read_loose(const char *name, u32 *size)
+static u8 *fs_read_loose_impl(const char *name, u32 *size)
 {
     char path[560];
     FILE *f;
@@ -48,6 +49,15 @@ u8 *fs_read_loose(const char *name, u32 *size)
     buf[n] = 0;
     if (size) *size = (u32)n;
     return buf;
+}
+
+u8 *fs_read_loose(const char *name, u32 *size)
+{
+    u8 *d;
+    PERF_ENTER(PF_IO);
+    d = fs_read_loose_impl(name, size);
+    PERF_LEAVE();
+    return d;
 }
 
 static int list_dir_cb(const char *name, int is_dir, void *ud)
@@ -257,7 +267,7 @@ int fs_write_loose(const char *name, const void *data, u32 size)
     return ok ? 0 : -1;
 }
 
-u8 *fs_read(const char *name, u32 *size)
+static u8 *fs_read_impl(const char *name, u32 *size)
 {
     char lib[8];
     char up[16];
@@ -296,6 +306,18 @@ u8 *fs_read(const char *name, u32 *size)
     }
     plog("fs_read '%s': not found in a library, trying loose file", up);
     return fs_read_loose(up, size);
+}
+
+u8 *fs_read(const char *name, u32 *size)
+{
+    u32 n = 0;
+    u8 *d;
+    PERF_ENTER(PF_IO);
+    d = fs_read_impl(name, &n);
+    if (d) { PERF_COUNT(PC_READS, 1); PERF_COUNT(PC_READ_BYTES, n); }
+    if (d && size) *size = n;
+    PERF_LEAVE();
+    return d;
 }
 
 static int cmp_lib(const void *a, const void *b) { return strcmp((const char *)a, (const char *)b); }

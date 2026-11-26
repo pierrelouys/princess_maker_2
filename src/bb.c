@@ -6,6 +6,7 @@
  * one tools/bbcheck.py validates against every script.
  */
 #include "bb.h"
+#include "perf.h"
 #include "fs.h"
 #include "platform.h"
 #include "log.h"
@@ -770,6 +771,7 @@ static int capture(int L, int p)
 
 static int count_budget(void)
 {
+    PERF_COUNT(PC_STEPS, 1);
     if (++g_budget >= 4096) { g_budget = 0; plat_frame(); }
     return g_run;
 }

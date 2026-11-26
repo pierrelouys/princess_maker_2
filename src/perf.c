@@ -1,0 +1,145 @@
+/* perf.c - see perf.h. */
+#include "perf.h"
+#include "platform.h"
+#include "log.h"
+#ifdef PSP
+#include <pspkernel.h>
+#include <malloc.h>
+#endif
+
+int g_perf_on;
+
+static const char *const NAME[PF_N] = {
+    "other", "input", "blit", "text", "pt1", "io", "upload", "draw", "gpu", "vsync", "present", "audio_sync", "log"
+};
+
+#define DEPTH 16
+static u32 g_acc[PF_N];
+static u32 g_cnt[PC_N];
+static int g_stack[DEPTH];
+static int g_depth, g_cur;
+static u32 g_last, g_win, g_run, g_frames;
+static volatile u32 g_a_synth, g_a_wait;        /* written by the audio thread only, never reset */
+static u32 g_a_synth0, g_a_wait0;
+
+void perf_set_enabled(int on)
+{
+    if (on && !g_perf_on) {
+        u32 now = plat_time_us();
+        memset(g_acc, 0, sizeof(g_acc));
+        memset(g_cnt, 0, sizeof(g_cnt));
+        g_depth = 0;
+        g_cur = PF_OTHER;
+        g_last = g_win = g_run = now;
+        g_frames = 0;
+        g_a_synth0 = g_a_synth;
+        g_a_wait0 = g_a_wait;
+        g_perf_on = 1;
+    } else if (!on) {
+        g_perf_on = 0;
+    }
+}
+
+void perf_enter(int b)
+{
+    u32 now = plat_time_us();
+    g_acc[g_cur] += now - g_last;
+    g_last = now;
+    if (g_depth < DEPTH) g_stack[g_depth] = g_cur;
+    g_depth++;
+    g_cur = b;
+}
+
+void perf_leave(void)
+{
+    u32 now;
+    if (g_depth <= 0) return;          /* entered while the measurement was off */
+    now = plat_time_us();
+    g_acc[g_cur] += now - g_last;
+    g_last = now;
+    g_depth--;
+    g_cur = g_depth < DEPTH ? g_stack[g_depth] : PF_OTHER;
+}
+
+void perf_count(int c, u32 n) { g_cnt[c] += n; }
+
+void perf_audio(u32 synth_us, u32 wait_us)
+{
+    if (!g_perf_on) return;
+    g_a_synth += synth_us;
+    g_a_wait += wait_us;
+}
+
+/* x / (10 * frames) rounded: microseconds summed over the window -> hundredths of a ms per frame. Cumulative
+ * rounding in report() makes the printed buckets add up to the printed total exactly. */
+static u32 hund(u64 us, u32 frames) { return (u32)((us + 5ull * frames) / (10ull * frames)); }
+
+static void mem_text(char *b, size_t n)
+{
+#ifdef PSP
+    u32 fr = (u32)sceKernelTotalFreeMemSize();
+    u32 top = (u32)sceKernelMaxFreeMemSize();
+    struct mallinfo mi = mallinfo();
+    snprintf(b, n, "free=%u.%u MB (%u B) top_block=%u B in_use=%u B arena=%u B",
+             fr >> 20, ((fr & 0xFFFFFu) * 10u) >> 20, fr, top, (u32)mi.uordblks, (u32)mi.arena);
+#else
+    b[0] = 0;
+    (void)n;
+#endif
+}
+
+static void report(u32 now)
+{
+    u32 acc[PF_N], cnt[PC_N], frames = g_frames, total = now - g_win, s0, w0;
+    u64 cum = 0;
+    u32 prev_h = 0, sum_h = 0;
+    char line[512], mem[160];
+    int i, n;
+
+    g_acc[g_cur] += now - g_last;       /* close the open interval */
+    memcpy(acc, g_acc, sizeof(acc));
+    memcpy(cnt, g_cnt, sizeof(cnt));
+    s0 = g_a_synth - g_a_synth0; g_a_synth0 = g_a_synth;
+    w0 = g_a_wait - g_a_wait0;   g_a_wait0 = g_a_wait;
+    memset(g_acc, 0, sizeof(g_acc));
+    memset(g_cnt, 0, sizeof(g_cnt));
+    g_frames = 0;
+    g_last = g_win = now;               /* the log call below is charged to the next window */
+    if (!frames || !total) return;
+
+    mem_text(mem, sizeof(mem));
+    n = snprintf(line, sizeof(line), "[PM2-DIAG] perf: t=%us fps=%u.%u | ms/frame: total=%u.%02u",
+                 (unsigned)((now - g_run) / 1000000u), (unsigned)((u64)frames * 10000000ull / total / 10u),
+                 (unsigned)(((u64)frames * 10000000ull / total) % 10u),
+                 (unsigned)(hund(total, frames) / 100u), (unsigned)(hund(total, frames) % 100u));
+    for (i = 0; i < PF_N; i++) {
+        u32 h;
+        cum += acc[i];
+        h = hund(cum, frames);
+        sum_h += h - prev_h;
+        n += snprintf(line + n, sizeof(line) - (size_t)n, " %s=%u.%02u", NAME[i],
+                      (unsigned)((h - prev_h) / 100u), (unsigned)((h - prev_h) % 100u));
+        if (n >= (int)sizeof(line)) n = (int)sizeof(line) - 1;
+        prev_h = h;
+    }
+    (void)sum_h;                        /* == hund(total) because cum == total */
+    n += snprintf(line + n, sizeof(line) - (size_t)n,
+                  " | steps=%u.%u blits=%u.%u kpx=%u.%u reads=%u (%u KB) presents=%u"
+                  " | audio thread (not in total) ms/s: synth=%u.%u wait=%u.%u | %s",
+                  (unsigned)(cnt[PC_STEPS] / frames), (unsigned)((cnt[PC_STEPS] * 10u / frames) % 10u),
+                  (unsigned)(cnt[PC_BLITS] / frames), (unsigned)((cnt[PC_BLITS] * 10u / frames) % 10u),
+                  (unsigned)(cnt[PC_PIXELS] / 1000u / frames), (unsigned)((cnt[PC_PIXELS] / 100u / frames) % 10u),
+                  (unsigned)cnt[PC_READS], (unsigned)(cnt[PC_READ_BYTES] >> 10), (unsigned)cnt[PC_PRESENTS],
+                  (unsigned)((u64)s0 * 10000ull / total / 10u), (unsigned)((u64)s0 * 10000ull / total % 10u),
+                  (unsigned)((u64)w0 * 10000ull / total / 10u), (unsigned)((u64)w0 * 10000ull / total % 10u), mem);
+    plog("%s", line);
+}
+
+void perf_frame(void)
+{
+    u32 now;
+    if (!g_perf_on) return;
+    g_frames++;
+    now = plat_time_us();
+    if (now - g_win >= 1000000u) report(now);
+}

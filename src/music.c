@@ -4,35 +4,18 @@
 #include "sasb.h"
 #include "fs.h"
 #include "log.h"
-
-#define CFG_NAME "PM2PORT.CFG"
+#include "settings.h"
 
 static int g_mode = MUSIC_FM;
 static int g_track;             /* last PLAY number that is still meant to be sounding, 0 = none (stopped or faded) */
 static int g_cur;               /* last PLAY number started; PLAY of the same number is ignored, like the driver */
-
-static void cfg_load(void)
-{
-    u32 n = 0;
-    u8 *d = fs_read_loose(CFG_NAME, &n);
-    if (!d) return;
-    if (strstr((const char *)d, "audio=sas")) g_mode = MUSIC_SAS;
-    free(d);
-}
-
-static void cfg_save(void)
-{
-    char buf[48];
-    int n = snprintf(buf, sizeof(buf), "audio=%s\r\n", g_mode == MUSIC_SAS ? "sas" : "fm");
-    if (fs_write_loose(CFG_NAME, buf, (u32)n) != 0) plog("music: cannot write %s", CFG_NAME);
-}
 
 int music_sas_available(void) { return sasb_available(); }
 int music_mode(void)          { return g_mode; }
 
 void music_init(void)
 {
-    cfg_load();
+    g_mode = g_set.audio == 1 ? MUSIC_SAS : MUSIC_FM;       /* settings.c read PM2PORT.CFG already */
     if (g_mode == MUSIC_SAS) {
         if (!sasb_available() || sasb_open() != 0) { plog("music: SAS not available, using FM"); g_mode = MUSIC_FM; }
     }
@@ -93,7 +76,8 @@ int music_set_mode(int mode)
     }
     g_cur = 0;
     g_track = 0;
-    cfg_save();
+    g_set.audio = g_mode == MUSIC_SAS ? 1 : 0;
+    settings_save();
     if (again) music_play(again);       /* carry on with the same track in the new backend */
     return g_mode;
 }

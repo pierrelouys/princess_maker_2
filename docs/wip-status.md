@@ -37,6 +37,23 @@ call: they call PARC 1/2/3/4 and PIC 15/16/18/19, which exist), `CLENDER` 23, `W
 - Exits left: `RPGRUN` (`WWMUSYA` 26 calls: the RPG window, judging by the name MUSYA the warrior-training part), `SSTOUR` (`WWTOUR` 34 calls: the
   tournament window), and `EETN01`, `EETN02`, `EETN05`, `EETN06` (not in the data, see above).
 
+## PSPLINK added (2026-11-26; nothing compiled)
+`tools/psplink/` (run.sh, README, WSL/udev helpers, `attach-psp-wsl.ps1` kept), `objs` target in `psp/Makefile`, `./build.sh psplink`,
+`PM2_PSP/` staging folder (gitignored). See `docs/targets.md`, "PSPLINK". No game code changed: the recompile indicator is unchanged (55.5%).
+
+## Settings file, log switch, perf line, PSP libs (2026-11-26; nothing compiled)
+- `src/settings.c/.h`: `PM2PORT.CFG`, plain text, RELATIVE path (folder of the EBOOT / PRX / exe; `host0:/` under PSPLINK):
+  `audio=fm|sas`, `log=on|off`. Loaded first thing in `main` (before `log_init`). The audio key moved here from `music.c`
+  (it used to live in the game folder). Settings menu (title menu -> Settings) has a new row `Logging: On/Off`; every change saves.
+- Log off = no file is created or written, no watchdog, no perf accounting. Switching on at run time opens/truncates `pm2_log.txt`.
+- `src/perf.c/.h`: main-thread time attribution. Each microsecond between two reports goes to exactly one bucket (nested = exclusive),
+  so the buckets add up to `total` (printed with cumulative rounding, so the printed numbers add up too). One line per second:
+  `[PM2-DIAG] perf: t= fps= | ms/frame: total= other= input= blit= text= pt1= io= upload= draw= gpu= vsync= present= audio_sync= log=
+  | steps= blits= kpx= reads= presents= | audio thread (not in total) ms/s: synth= wait= | free= top_block= in_use= arena=`.
+  Frame = one `plat_frame` (or flush that redraws). `other` = script interpreter + primitives + game logic (not split yet:
+  first run decides whether it needs per-primitive sampling). `steps` = interpreter steps per frame.
+- PSP link: `-lpspdebug -lpspnet -lpspnet_apctl` dropped (build.mak appends them to LIBS; `psp/Makefile` overrides LIBS after the include).
+
 ## Two targets (this slice)
 The project now builds two ways from one shared game core:
 - `src/` shared core: interpreter, primitives, calendar, music synth, file access, drawing. No console SDK calls.
@@ -152,10 +169,12 @@ unimplemented counter. The main screen background (girl, calendar, frame) is not
 - First PSP test of the generated stand-in sounds: drums a buzzing noise, everything off. Cause found by reading: the samples
   were not flushed from the CPU data cache before the SAS used them. The generated sounds are gone; the bank loader flushes
   (`sceKernelDcacheWritebackInvalidateAll()` after copying the PCM). Not tested since.
-- Unverified guesses (the header documents the calls but not the units): ADSR rates are taken as envelope height per
-  sample (`rate_ms()` in sasb.c), SetSL as the sustain height, sustain rate 0 as "hold", the end flag as "voice finished
-  its release". If notes hang, never end or are too quiet or loud, those are the first places to look, together with
-  `MASTER` in sasb.c.
+- Envelope (changed after the first listening test, which was a mess): the SAS ADSR rate units are not documented, so the
+  SAS envelope is only used the way the SDK sample uses it (instant attack, direct release, `PSP_SAS_ENVELOPE_FREQ_MAX`)
+  and the real attack / decay / sustain / release from the bank is done in software once per mixer pass through the voice
+  volume (`env_step()` in sasb.c). Reverb is off (as the sample starts), two layers per note so 32 voices are not stolen
+  mid-note. The MMD reading was checked against MMD.COM again (note fields, gate timers, loops, transpose, MPU clock to host
+  = one tick per timebase tick at 48 per quarter): unchanged. Still not heard on the PSP after this change.
 - Not done: INITGM.MMD is not played (its effect, pitch bend range 12 and a controller reset, is built in), sustain pedal and
   other controllers are ignored (CC1 modulation: no vibrato; SoundFont filters, LFOs and per-note modulators are not carried
   over), SysEx commands are skipped, no sound effects (MUSIC(6,n) is an FM-only call in the original too), MT-32 (.MMD in

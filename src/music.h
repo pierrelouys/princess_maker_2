@@ -2,7 +2,7 @@
  * picked under Settings on the title menu:
  *   MUSIC_FM   P.M.D. FM music (.M files, pmd.c), the built-in synth; every target.
  *   MUSIC_SAS  General MIDI (.MMD files, mmd.c) through the PSP's sceSasCore (sasb.c); PSP only.
- * The choice is kept in PM2PORT.CFG next to the game files.
+ * The choice is kept in PM2PORT.CFG next to the EBOOT / PRX / exe (settings.h).
  */
 #ifndef PM2_MUSIC_H
 #define PM2_MUSIC_H

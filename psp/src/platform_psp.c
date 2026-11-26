@@ -9,6 +9,7 @@
 #include "music.h"
 #include "gfx.h"
 #include "log.h"
+#include "perf.h"
 
 #include <pspkernel.h>
 #include <pspaudio.h>
@@ -20,9 +21,13 @@
 
 #define TEX_W 512
 #define TEX_H 512
+#define STRIPS 5                /* 64-texel strips per 320-texel half */
 
 static unsigned int __attribute__((aligned(16))) g_list[32768];
-static u8 __attribute__((aligned(16))) g_tex[2][TEX_W * TEX_H];
+
+/* Two 320x400 T8 halves, buffer width 512 (the PSP texture limit). The GE fills them from gfx_fb with sceGuCopyImage,
+ * so the CPU copies nothing. One spare row keeps the linear filter at the bottom edge on black. */
+static u8 __attribute__((aligned(16))) g_tex[2][TEX_W * (GFX_H + 1)];
 
 typedef struct { float u, v; unsigned int color; float x, y, z; } Vtx;
 
@@ -65,7 +70,7 @@ void plat_init(void)
     sceCtrlSetSamplingCycle(0);
     sceCtrlSetSamplingMode(PSP_CTRL_MODE_DIGITAL);
 
-    plog("plat_init: g_list=%p g_tex0=%p g_tex1=%p gfx_clut=%p", (void *)g_list, (void *)g_tex[0], (void *)g_tex[1], (void *)gfx_clut);
+    plog("plat_init: g_list=%p gfx_fb=%p g_tex0=%p g_tex1=%p gfx_clut=%p", (void *)g_list, (void *)gfx_fb, (void *)g_tex[0], (void *)g_tex[1], (void *)gfx_clut);
     {
         int r = sceGuInit();
         plog("plat_init: sceGuInit rc=%d", r);
@@ -87,7 +92,10 @@ void plat_init(void)
     sceGuDisable(GU_FOG);
     plog("plat_init: GU state set, finishing list");
     sceGuFinish();
+    PERF_LEAVE();
+    PERF_ENTER(PF_GPU);
     sceGuSync(GU_SYNC_FINISH, GU_SYNC_WHAT_DONE);
+    PERF_LEAVE();
     plog("plat_init: list synced");
     sceDisplayWaitVblankStart();
     sceGuDisplay(GU_TRUE);
@@ -100,34 +108,47 @@ void plat_init(void)
 
 static void present(void)
 {
-    int half, y;
+    int half;
     const float W = 435.0f, X0 = 22.5f;
     static int n_present;
+    static int g_clear_n = 2;
     int verbose;
 
     n_present++;
-    verbose = (n_present <= 3) || (n_present % 300 == 0);
+    verbose = log_enabled() && ((n_present <= 3) || (n_present % 300 == 0));
     if (verbose) {
         unsigned nz = 0;
+        PERF_ENTER(PF_LOG);
         int yy, xx;
         for (yy = 0; yy < GFX_H; yy++)
             for (xx = 0; xx < GFX_W; xx++)
                 if (gfx_fb[yy][xx]) nz++;
         plog("present #%d: begin; nonzero_pixels=%u clut[0]=%08X clut[1]=%08X clut[15]=%08X", n_present, nz,
              (unsigned)gfx_clut[0], (unsigned)gfx_clut[1], (unsigned)gfx_clut[15]);
+        PERF_LEAVE();
     }
 
-    for (half = 0; half < 2; half++)
-        for (y = 0; y < GFX_H; y++)
-            memcpy(&g_tex[half][y * TEX_W], &gfx_fb[y][half * 320], 320);
-    sceKernelDcacheWritebackAll();
+    /* The GE does the whole picture: the CPU only writes gfx_fb back to RAM; the GE copies it into two 512-wide T8
+     * textures (sceGuCopyImage moves 16- or 32-bit units only, so the 8-bit pixels go as 16-bit pairs), then draws them
+     * through the CLUT, scaled, in strips of 64 source texels. The borders are cleared for the first two frames only
+     * (two display buffers); nothing ever draws there. */
+    PERF_ENTER(PF_UPLOAD);
+    sceKernelDcacheWritebackRange(gfx_fb, sizeof(gfx_fb));
+    PERF_LEAVE();
 
+    PERF_ENTER(PF_DRAW);
     {
         int r = sceGuStart(GU_DIRECT, g_list);
         if (verbose) plog("present #%d: sceGuStart rc=%d", n_present, r);
     }
-    sceGuClearColor(0xFF000000);
-    sceGuClear(GU_COLOR_BUFFER_BIT);
+    for (half = 0; half < 2; half++)
+        sceGuCopyImage(GU_PSM_5650, half * (320 / 2), 0, 320 / 2, GFX_H, GFX_W / 2, gfx_fb, 0, 0, TEX_W / 2, g_tex[half]);
+    sceGuTexSync();
+    if (g_clear_n > 0) {
+        g_clear_n--;
+        sceGuClearColor(0xFF000000);
+        sceGuClear(GU_COLOR_BUFFER_BIT);
+    }
     sceGuEnable(GU_TEXTURE_2D);
     sceGuTexMode(GU_PSM_T8, 0, 0, 0);
     sceGuClutMode(GU_PSM_8888, 0, 0xFF, 0);
@@ -138,25 +159,38 @@ static void present(void)
     sceGuColor(0xFFFFFFFF);
 
     for (half = 0; half < 2; half++) {
-        Vtx *v = (Vtx *)sceGuGetMemory(2 * sizeof(Vtx));
-        /* GU_TRANSFORM_2D (through mode): u,v are in texels, not 0..1 */
-        v[0].u = 0.0f;               v[0].v = 0.0f;
-        v[0].color = 0xFFFFFFFF;
-        v[0].x = X0 + (W * 0.5f) * (float)half; v[0].y = 0.0f; v[0].z = 0.0f;
-        v[1].u = 320.0f;             v[1].v = 400.0f;
-        v[1].color = 0xFFFFFFFF;
-        v[1].x = X0 + (W * 0.5f) * (float)(half + 1); v[1].y = 272.0f; v[1].z = 0.0f;
+        Vtx *v = (Vtx *)sceGuGetMemory(2 * STRIPS * sizeof(Vtx));
+        int s;
+        for (s = 0; s < STRIPS; s++) {
+            const float dx = (W * 0.5f) / (float)STRIPS;
+            const float x0 = X0 + (W * 0.5f) * (float)half + dx * (float)s;
+            /* GU_TRANSFORM_2D (through mode): u,v are in texels, not 0..1 */
+            v[2 * s].u = 64.0f * (float)s;         v[2 * s].v = 0.0f;
+            v[2 * s].color = 0xFFFFFFFF;
+            v[2 * s].x = x0;                       v[2 * s].y = 0.0f;   v[2 * s].z = 0.0f;
+            v[2 * s + 1].u = 64.0f * (float)(s + 1); v[2 * s + 1].v = 400.0f;
+            v[2 * s + 1].color = 0xFFFFFFFF;
+            v[2 * s + 1].x = x0 + dx;              v[2 * s + 1].y = 272.0f; v[2 * s + 1].z = 0.0f;
+        }
         sceGuTexImage(0, TEX_W, TEX_H, TEX_W, g_tex[half]);
         sceGuDrawArray(GU_SPRITES,
                        GU_TEXTURE_32BITF | GU_COLOR_8888 | GU_VERTEX_32BITF | GU_TRANSFORM_2D,
-                       2, 0, v);
+                       2 * STRIPS, 0, v);
     }
     if (verbose) plog("present #%d: draw queued, finishing", n_present);
     sceGuFinish();
+    PERF_LEAVE();                       /* draw */
+    PERF_ENTER(PF_GPU);
     sceGuSync(GU_SYNC_FINISH, GU_SYNC_WHAT_DONE);
+    PERF_LEAVE();
     if (verbose) plog("present #%d: GE finished", n_present);
+    PERF_ENTER(PF_VSYNC);
     sceDisplayWaitVblankStart();
+    PERF_LEAVE();
+    PERF_ENTER(PF_PRESENT);
     sceGuSwapBuffers();
+    PERF_LEAVE();
+    PERF_COUNT(PC_PRESENTS, 1);
     if (verbose) plog("present #%d: swapped", n_present);
     gfx_dirty = 0;
     g_last_present_ms = (u32)(now_us() / 1000);
@@ -165,16 +199,19 @@ static void present(void)
 static void read_pad(void)
 {
     SceCtrlData pad;
+    PERF_ENTER(PF_INPUT);
     g_pad_prev = g_pad_now;
     if (sceCtrlPeekBufferPositive(&pad, 1) > 0) g_pad_now = pad.Buttons;
     g_edge |= g_pad_now & ~g_pad_prev;
+    PERF_LEAVE();
 }
 
 void plat_frame(void)
 {
     read_pad();
     if (gfx_dirty) present();
-    else sceDisplayWaitVblankStart();
+    else { PERF_ENTER(PF_VSYNC); sceDisplayWaitVblankStart(); PERF_LEAVE(); }
+    perf_frame();
 }
 
 void plat_flush(void)
@@ -183,6 +220,7 @@ void plat_flush(void)
     if (gfx_dirty && ms - g_last_present_ms >= 16) {
         read_pad();
         present();
+        perf_frame();
     }
 }
 
@@ -251,8 +289,12 @@ static int audio_thread(SceSize args, void *argp)
     if (ch < 0) { g_aready = -1; return 0; }
     g_aready = 1;
     while (g_arun) {
+        u32 t0 = (u32)sceKernelGetSystemTimeLow(), t1, t2;
         pmd_mix(g_abuf, PMD_BLOCK);
+        t1 = (u32)sceKernelGetSystemTimeLow();
         sceAudioOutputBlocking(ch, PSP_AUDIO_VOLUME_MAX, g_abuf);
+        t2 = (u32)sceKernelGetSystemTimeLow();
+        perf_audio(t1 - t0, t2 - t1);       /* this thread is not part of the main-thread total */
     }
     sceAudioChRelease(ch);
     return 0;

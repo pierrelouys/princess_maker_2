@@ -10,3 +10,7 @@ pm2.exe
 SDL2.dll
 pm2_log.txt
 *.pyc
+PM2_PSP/
+PM2PORT.CFG
+PM2PORT_PLAIN*
+EBOOT_PLAIN.PBP

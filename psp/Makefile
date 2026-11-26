@@ -1,7 +1,7 @@
 # Native PSP target. Shared game code is in ../src, PSP-only code in src/ here.
 TARGET = PM2PORT
 CORE = ../src
-CORE_OBJS = fs gaiji dsksel savedata ending pt1 gfx font_fallback symtab calendar game bb prims pmd mmd sasb music musya loadscr mainscr pcalc items itemwin wingrp vvram anime util helpers schedule txfeed tour iconwin profwin ivent girlwin namein main
+CORE_OBJS = settings perf fs gaiji dsksel savedata ending pt1 gfx font_fallback symtab calendar game bb prims pmd mmd sasb music musya loadscr mainscr pcalc items itemwin wingrp vvram anime util helpers schedule txfeed tour iconwin profwin ivent girlwin namein main
 OBJS = $(addprefix $(CORE)/,$(addsuffix .o,$(CORE_OBJS))) src/platform_psp.o src/log_psp.o
 
 INCDIR = $(CORE)
@@ -24,7 +24,17 @@ $(error PSPSDK not found. Install the PSPDEV toolchain and ensure psp-config is 
 endif
 include $(PSPSDK)/lib/build.mak
 
+# build.mak appends "-lpspdebug -lpspdisplay -lpspge -lpspctrl -lpspnet -lpspnet_apctl" to LIBS. The port has no
+# debug screen and no networking, so those two (and pspdebug) are dropped; only what is used stays. This comes after
+# the include on purpose: build.mak's own assignment would otherwise win.
+LIBS = -lpspgu -lpspaudio -lpspsascore -lm -lpspdisplay -lpspge -lpspctrl
+
 # After a successful build, put the finished EBOOT.PBP in the project root (next to data/).
 all: ../EBOOT.PBP
 ../EBOOT.PBP: $(PSP_EBOOT)
 	cp -f $(PSP_EBOOT) ../EBOOT.PBP
+
+# Compile every object without linking (used by tools/psplink/run.sh, which then links the PRX and a plain ELF
+# from the same objects: only the link step differs).
+objs: $(OBJS)
+.PHONY: objs

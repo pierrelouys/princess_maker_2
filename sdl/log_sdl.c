@@ -1,23 +1,33 @@
-/* log_sdl.c - generic implementation of log.h: lines to pm2_log.txt in the working folder. */
+/* log_sdl.c - generic implementation of log.h: lines to pm2_log.txt in the working folder (relative path). */
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
 #include "log.h"
 #include "platform.h"
+#include "settings.h"
 
 static FILE *g_f;
+static int g_on;
 static char g_stage[64] = "boot";
+
+void log_set_enabled(int on)
+{
+    if (on && !g_f) g_f = fopen("pm2_log.txt", "w");
+    g_on = on && g_f != NULL;
+}
+
+int log_enabled(void) { return g_on; }
 
 void log_init(void)
 {
-    g_f = fopen("pm2_log.txt", "w");
+    log_set_enabled(g_set.log);
 }
 
 void plog(const char *fmt, ...)
 {
-    char buf[320];
+    char buf[512];
     va_list ap;
-    if (!g_f) return;
+    if (!g_on) return;
     va_start(ap, fmt);
     vsnprintf(buf, sizeof(buf), fmt, ap);
     va_end(ap);

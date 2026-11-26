@@ -4,6 +4,7 @@
 #   ./build.sh            both targets (default)
 #   ./build.sh win        generic target for Windows 10  -> pm2.exe + SDL2.dll in the project root
 #   ./build.sh psp        native PSP target              -> EBOOT.PBP in the project root
+#   ./build.sh psplink    PSP only: PRX + EBOOT into PM2_PSP/ for PSPLINK (build and stage, no launch; see tools/psplink/)
 #   ./build.sh clean      remove build output
 #
 # Both results land next to data/, where the game looks for the original files.
@@ -63,7 +64,7 @@ build_win() {
 }
 
 do_clean() {
-    rm -rf "$ROOT/build" "$ROOT/pm2.exe" "$ROOT/SDL2.dll" "$ROOT/EBOOT.PBP"
+    rm -rf "$ROOT/build" "$ROOT/pm2.exe" "$ROOT/SDL2.dll" "$ROOT/EBOOT.PBP" "$ROOT/PM2_PSP"
     make -C "$ROOT/psp" clean >/dev/null 2>&1 || true
 }
 
@@ -71,8 +72,9 @@ rc=0
 case "$WHAT" in
     win)   build_win || rc=1 ;;
     psp)   build_psp || rc=1 ;;
+    psplink) "$ROOT/tools/psplink/run.sh" --build-only || rc=1 ;;
     all)   build_win || rc=1; build_psp || rc=1 ;;
     clean) do_clean ;;
-    *)     echo "usage: $0 [all|win|psp|clean]" >&2; rc=2 ;;
+    *)     echo "usage: $0 [all|win|psp|psplink|clean]" >&2; rc=2 ;;
 esac
 exit $rc

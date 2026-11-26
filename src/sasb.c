@@ -29,7 +29,7 @@ int  sasb_playing(void)   { return 0; }
 #define MASTER     0.45f                      /* headroom for many voices */
 #define FADE_SECS  1.5f
 #define ENV_MAX    PSP_SAS_ENVELOPE_HEIGHT_MAX
-#define MAX_LAYERS 3                          /* voices one note may start (SoundFont layers) */
+#define MAX_LAYERS 2                          /* voices one note may start (SoundFont layers) */
 #define BANK_NAME  "PM2GM.BNK"
 
 /* ------------------------------------------------------------------------------------------------ instrument bank
@@ -115,19 +115,12 @@ static SceSasCore g_core __attribute__((aligned(64)));
 static s16 g_mix[GRAIN * 4] __attribute__((aligned(64)));
 static int g_inited;
 
-typedef struct { int used, ch, note, drum, released, vel; u32 age; const BReg *reg; const BSamp *smp; } Voice;
+typedef struct { int used, ch, note, drum, released, vel, phase; float env, relfrom; u32 age; const BReg *reg; const BSamp *smp; } Voice;
+/* phase: 0 attack, 1 decay, 2 sustain, 3 release, 4 keyed off (waiting for the voice to end) */
 static Voice g_vo[NVOICES];
 static u32 g_age;
 
 static int g_vol[16], g_expr[16], g_pan[16], g_prog[16], g_bend[16], g_brange[16], g_rpn[16];
-
-static int rate_ms(int ms)
-{
-    double r;
-    if (ms <= 0) return 0x7FFFFFFF;
-    r = (double)ENV_MAX / ((double)ms * 44.1);
-    return r > 2147483647.0 ? 0x7FFFFFFF : (int)r;
-}
 
 static void voice_volume(int v)
 {
@@ -139,6 +132,7 @@ static void voice_volume(int v)
     g *= (float)g_vol[vo->ch] / 127.0f * (float)g_vol[vo->ch] / 127.0f;
     g *= (float)g_expr[vo->ch] / 127.0f * (float)g_expr[vo->ch] / 127.0f;
     g *= (float)vo->reg->gain / 1000.0f;
+    g *= vo->env;                                        /* software envelope, see env_step() */
     p = (float)g_pan[vo->ch] / 127.0f + (float)vo->reg->pan / 63.0f * 0.5f;
     if (p < 0.0f) p = 0.0f;
     if (p > 1.0f) p = 1.0f;
@@ -148,7 +142,7 @@ static void voice_volume(int v)
     if (r > 1.0f) r = 1.0f;
     il = (int)(g * l * MASTER * (float)PSP_SAS_VOLUME_MAX);
     ir = (int)(g * r * MASTER * (float)PSP_SAS_VOLUME_MAX);
-    is = (il + ir) / 6;                                  /* reverb send */
+    is = 0;                                              /* no reverb */
     if (il > PSP_SAS_VOLUME_MAX) il = PSP_SAS_VOLUME_MAX;
     if (ir > PSP_SAS_VOLUME_MAX) ir = PSP_SAS_VOLUME_MAX;
     __sceSasSetVolume(&g_core, v, il, ir, is, is);
@@ -176,6 +170,52 @@ static int voice_pitch(const Voice *vo)
     return p < PSP_SAS_PITCH_MIN ? PSP_SAS_PITCH_MIN : (p > PSP_SAS_PITCH_MAX ? PSP_SAS_PITCH_MAX : p);
 }
 
+/* The SAS envelope is only used the way the SDK sample uses it (instant attack, direct release); the real envelope is
+ * done here, once per mixer pass, through the voice volume. That keeps it independent of the SAS rate units. */
+static void voice_release(int i)
+{
+    Voice *vo = &g_vo[i];
+    if (!vo->used || vo->released) return;
+    vo->released = 1;
+    vo->phase = 3;
+    vo->relfrom = vo->env > 0.001f ? vo->env : 0.001f;
+}
+
+static void env_step(void)
+{
+    const float dt = (float)GRAIN * 1000.0f / (float)PSP_SAS_SAMPLE_RATE;
+    int i;
+    for (i = 0; i < NVOICES; i++) {
+        Voice *vo = &g_vo[i];
+        float sus, prev;
+        if (!vo->used || vo->phase >= 4) continue;
+        prev = vo->env;
+        sus = (float)vo->reg->sus / 100.0f;
+        if (vo->phase == 0) {
+            if ((float)vo->reg->att <= dt) vo->env = 1.0f; else vo->env += dt / (float)vo->reg->att;
+            if (vo->env >= 1.0f) { vo->env = 1.0f; vo->phase = 1; }
+        } else if (vo->phase == 1) {
+            if (vo->env > sus) {
+                if ((float)vo->reg->dec <= dt) vo->env = sus; else vo->env -= (1.0f - sus) * dt / (float)vo->reg->dec;
+                if (vo->env <= sus) { vo->env = sus; vo->phase = 2; }
+            } else {
+                vo->phase = 2;
+            }
+        } else if (vo->phase == 3) {
+            float rel = vo->reg->rel < 12 ? 12.0f : (float)vo->reg->rel;
+            vo->env -= vo->relfrom * dt / rel;
+            if (vo->env <= 0.002f) {
+                vo->env = 0.0f;
+                vo->phase = 4;
+                voice_volume(i);
+                __sceSasSetKeyOff(&g_core, i);
+                continue;
+            }
+        }
+        if (vo->env != prev) voice_volume(i);
+    }
+}
+
 /* --- MmdOut --- */
 
 static void o_note_on(int ch, int note, int vel)
@@ -193,8 +233,7 @@ static void o_note_on(int ch, int note, int vel)
             int i;
             for (i = 0; i < NVOICES; i++)
                 if (g_vo[i].used && !g_vo[i].released && g_vo[i].drum && g_vo[i].reg->excl == r->excl) {
-                    __sceSasSetKeyOff(&g_core, i);
-                    g_vo[i].released = 1;
+                    voice_release(i);
                 }
         }
         v = voice_alloc();
@@ -202,11 +241,13 @@ static void o_note_on(int ch, int note, int vel)
         g_vo[v].drum = drum; g_vo[v].age = ++g_age; g_vo[v].reg = r; g_vo[v].smp = s;
         __sceSasSetVoicePCM(&g_core, v, g_pcm + s->off, (int)s->len, s->loop == 0xFFFFFFFFu ? -1 : (int)s->loop);
         __sceSasSetPitch(&g_core, v, voice_pitch(&g_vo[v]));
-        __sceSasSetADSRmode(&g_core, v, PSP_SAS_ADSR_EVERYTHING,
-                            PSP_SAS_ADSR_CURVE_MODE_LINEAR_INCREASE, PSP_SAS_ADSR_CURVE_MODE_LINEAR_DECREASE,
-                            PSP_SAS_ADSR_CURVE_MODE_LINEAR_DECREASE, PSP_SAS_ADSR_CURVE_MODE_LINEAR_DECREASE);
-        __sceSasSetADSR(&g_core, v, PSP_SAS_ADSR_EVERYTHING, rate_ms(r->att), rate_ms(r->dec), 0, rate_ms(r->rel));
-        __sceSasSetSL(&g_core, v, (int)((double)r->sus * (double)ENV_MAX / 100.0));
+        /* as in the SDK sample: instant attack and release on the SAS side */
+        __sceSasSetADSRmode(&g_core, v, PSP_SAS_ADSR_ATTACK | PSP_SAS_ADSR_RELEASE,
+                            PSP_SAS_ADSR_CURVE_MODE_LINEAR_INCREASE, 0, 0, PSP_SAS_ADSR_CURVE_MODE_DIRECT);
+        __sceSasSetADSR(&g_core, v, PSP_SAS_ADSR_ATTACK | PSP_SAS_ADSR_RELEASE, PSP_SAS_ENVELOPE_FREQ_MAX, 0, 0, 0);
+        g_vo[v].phase = 0;
+        g_vo[v].env = (float)r->att > (float)GRAIN * 1000.0f / (float)PSP_SAS_SAMPLE_RATE ? 0.0f : 1.0f;
+        g_vo[v].relfrom = 0.0f;
         voice_volume(v);
         __sceSasSetKeyOn(&g_core, v);
     }
@@ -219,8 +260,7 @@ static void o_note_off(int ch, int note)
     for (i = 0; i < NVOICES; i++) {
         Voice *vo = &g_vo[i];
         if (vo->used && !vo->released && vo->ch == ch && vo->note == note) {
-            __sceSasSetKeyOff(&g_core, i);
-            vo->released = 1;
+            voice_release(i);
         }
     }
 }
@@ -252,7 +292,7 @@ static void o_control(int ch, int cc, int val)
     case 121: g_vol[ch] = 100; g_expr[ch] = 127; g_pan[ch] = 64; g_bend[ch] = 8192; break;
     case 120: case 123:
         for (i = 0; i < NVOICES; i++)
-            if (g_vo[i].used && !g_vo[i].released && g_vo[i].ch == ch) { __sceSasSetKeyOff(&g_core, i); g_vo[i].released = 1; }
+            if (g_vo[i].used && !g_vo[i].released && g_vo[i].ch == ch) voice_release(i);
         break;
     default: break;                                      /* 1 (modulation) and the rest: no vibrato here */
     }
@@ -276,7 +316,7 @@ static void voices_keyoff_all(void)
 {
     int i;
     for (i = 0; i < NVOICES; i++)
-        if (g_vo[i].used && !g_vo[i].released) { __sceSasSetKeyOff(&g_core, i); g_vo[i].released = 1; }
+        if (g_vo[i].used && !g_vo[i].released) { __sceSasSetKeyOff(&g_core, i); g_vo[i].released = 1; g_vo[i].phase = 4; }
 }
 
 /* ------------------------------------------------------------------------------------------------ thread */
@@ -335,9 +375,9 @@ static int sas_init_once(void)
     r = __sceSasInit(&g_core, GRAIN, NVOICES, PSP_SAS_OUTPUTMODE_STEREO, PSP_SAS_SAMPLE_RATE);
     if (r < 0 && r != (int)PSP_SAS_ERROR_ALRDYINIT) return -1;
     if (bank_load() < 0) return -1;
-    __sceSasRevType(&g_core, PSP_SAS_EFFECT_TYPE_ROOM);
-    __sceSasRevVON(&g_core, 1, 1);
-    __sceSasRevEVOL(&g_core, 0x500, 0x500);
+    __sceSasRevType(&g_core, PSP_SAS_EFFECT_TYPE_OFF);          /* reverb off, as the SDK sample starts */
+    __sceSasRevVON(&g_core, 1, 0);
+    __sceSasRevEVOL(&g_core, 0, 0);
     g_inited = 1;
     return 0;
 }
@@ -364,6 +404,7 @@ static int sas_thread(SceSize args, void *argp)
                 g_playing = 0;                           /* a jingle that has finished; releases ring out */
             }
         }
+        env_step();
         __sceSasCore(&g_core, g_mix);
         if (g_gain < 0.999f) {
             for (i = 0; i < GRAIN * 2; i++) g_mix[i] = (s16)((float)g_mix[i] * g_gain);
