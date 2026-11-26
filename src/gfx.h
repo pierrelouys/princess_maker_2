@@ -16,6 +16,7 @@ void gfx_box(int x1, int y1, int x2, int y2, int color);        /* inclusive, pi
 void gfx_hline(int x1, int x2, int y, int color);
 void gfx_text(int x, int y, const char *s, int color, int outline);
 int  gfx_text_w(const char *s);
+void gfx_text_mask(int x, int y, const char *s, u8 *dst, int w, int h);   /* glyph pixels = 1 in a byte buffer, not the screen */
 
 /* palette */
 void gfx_default_palette(void);

@@ -70,7 +70,7 @@ static void list_dir(const char *path)
  * in a data folder of one of the parent folders. */
 int fs_init(const char *dir)
 {
-    char cwd[512], base[512], cand[8][512];
+    char cwd[512], base[512], cand[8][1100];   /* > base + "/" + dir, so snprintf cannot truncate */
     int n = 0, i, up;
 
     {
@@ -228,6 +228,33 @@ static Lib *open_lib(const char *lib)
     L->n = count;
     L->state = 1;
     return L;
+}
+
+long fs_loose_size(const char *name)
+{
+    char path[560];
+    long n;
+    FILE *f;
+    snprintf(path, sizeof(path), "%s%s", g_dir, name);
+    f = fopen(path, "rb");
+    if (!f) return -1;
+    fseek(f, 0, SEEK_END);
+    n = ftell(f);
+    fclose(f);
+    return n;
+}
+
+int fs_write_loose(const char *name, const void *data, u32 size)
+{
+    char path[560];
+    FILE *f;
+    int ok;
+    snprintf(path, sizeof(path), "%s%s", g_dir, name);
+    f = fopen(path, "wb");
+    if (!f) return -1;
+    ok = fwrite(data, 1, size, f) == size;
+    fclose(f);
+    return ok ? 0 : -1;
 }
 
 u8 *fs_read(const char *name, u32 *size)

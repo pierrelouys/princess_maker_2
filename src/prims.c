@@ -7,11 +7,20 @@
 #include "bb.h"
 #include "fs.h"
 #include "gfx.h"
+#include "ending.h"
 #include "pt1.h"
 #include "platform.h"
+#include "girlwin.h"
 #include "prims.h"
+#include "vvram.h"
+#include "wingrp.h"
 #include "game.h"
+#include "symtab.h"
 #include "loadscr.h"
+#include "music.h"
+#include "txfeed.h"
+#include "namein.h"
+#include "dsksel.h"
 #include "log.h"
 
 static void win_flush_all(void);     /* text windows: lay out a word that is still being collected */
@@ -21,17 +30,42 @@ static void win_flush_all(void);     /* text windows: lay out a word that is sti
 static int g_skip;          /* START pressed: skip request, read by PARC(4) */
 static int g_ok;            /* CROSS/CIRCLE pressed: ends a text pause early */
 static u32 g_t1;            /* TIMER1 deadline in 1/60 s ticks */
+static unsigned g_start_n;  /* START presses seen by poll() (the text feed looks for a new one) */
 
 static void poll(void)
 {
     u32 e;
     plat_frame();
     e = plat_pressed();
-    if (e & PM2_BTN_START) g_skip = 1;
+    if (e & PM2_BTN_START) { g_skip = 1; g_start_n++; }
     if (e & (PM2_BTN_CROSS | PM2_BTN_CIRCLE)) g_ok = 1;
 }
 
 static int timer_done(void) { return (int)(plat_ticks60() - g_t1) >= 0; }
+
+/* Text feed timer (TALKER.ASM CHARPUT; the ticks come from txfeed.c). Each character put on a window waits the feed ticks
+ * (TMVSET before the glyph, TMVEWT after it). Deviation: a new START press cuts the feed short for the rest of the current
+ * text string and for its @T wait; the original has no such key. */
+static int g_feed_cut;
+
+/* ticks for one character in window `type`, counted for @T; returns 1 and the deadline in *end when it has to wait */
+static int feed_start(int type, u32 *end)
+{
+    int tk = g_feed_cut ? 0 : txfeed_char_ticks(type, 0);
+    txfeed_count_add(1);
+    if (tk <= 0) return 0;
+    *end = plat_ticks60() + (u32)tk;
+    return 1;
+}
+
+static void feed_wait(u32 end)
+{
+    unsigned n0 = g_start_n;
+    while (!g_feed_cut && (int)(plat_ticks60() - end) < 0) {
+        poll();
+        if (g_start_n != n0) g_feed_cut = 1;
+    }
+}
 
 /* ------------------------------------------------------------------ banks */
 
@@ -40,6 +74,7 @@ static Bank g_bank[BANKS];
 static int  g_bk;
 
 static Bank *cur_bank(void) { return &g_bank[g_bk]; }
+void prims_select_bank(int n) { g_bk = (n < 0 || n >= BANKS) ? 0 : n; }   /* what P_BANK / C1PATBNK do */
 
 static int load_pt1(Bank *b, const char *name)
 {
@@ -83,6 +118,20 @@ static void p_PTX(void)
 }
 
 /* PTMF(x,y,rec): masked put, offset from the record's own origin */
+/* PTM(x,y,rec): masked part put at x (8-pixel columns), y. rec is the mask record, its picture follows
+ * (PT_MASK_PTX); bank_rec_pat gives the picture with its mask attached. */
+static void p_PTM(void)
+{
+    const Pat *p;
+    loadscr_release();
+    p = bank_rec_pat(cur_bank(), R_CX);
+    if (p) gfx_put(p, R_AX * 8, R_BX, 1);
+}
+
+/* PTMD(mode): put mode of PTM (0 normal, 1 overlap). Stored; the overlap mode is not drawn differently yet. */
+static int g_putmode;
+static void p_PTMD(void) { g_putmode = R_AX; }
+
 static void p_PTMF(void)
 {
     const Pat *p;
@@ -154,6 +203,9 @@ static void p_PIC(void)
 {
     loadscr_release();
     switch (R_AX) {
+    case 1: case 2: case 3: case 4: case 5:   /* room picture n; girl picture damaged / normal (girlwin.c) */
+        girlwin_pic(R_AX, R_BX);
+        break;
     case 15:    /* standard text: x in 8-pixel columns, y in pixels (size and type of PIC(16) are not used yet) */
         gfx_text(R_BX * 8, R_CX, bb_str((u16)R_SI), g_pic_color, 0);
         break;
@@ -167,6 +219,14 @@ static void p_PIC(void)
                  * white-out left by EFC, like PALET_SET (OPENING sets the text colours after EFC(1)) */
         gfx_palette_entry(R_BX, R_CX, R_DX, R_SI);
         set_fade(256, 0);
+        break;
+    case 8: case 9: case 10: case 11: case 12: case 13:
+        vvram_pic(R_AX);
+        break;
+    case 17:    /* WID_FLAME_USER: frame type 1 = BASE_FLAME at x (columns), y (pixels), size in columns / pixels; other types draw nothing */
+        if (R_BX == 1) wingrp_frame_normal(R_CX, R_DX, R_SI, R_DI);
+        break;
+    case 14:    /* PICTUR_14N only sets WD_GIRL_AGE / WD_FACE_GIRL and builds the face file name; nothing is drawn here */
         break;
     default:
         break;
@@ -189,9 +249,28 @@ void host_edit_append(const char *s, int n)
     g_ed[g_edn] = 0;
 }
 
-/* placeholders until the name-entry screens exist: father (@F) and daughter (@R) */
-const char *host_name_first(void)  { return "Hero"; }
-const char *host_name_family(void) { return "Princess"; }
+/* Name codes of the text printer (BBTEXT.ASM NAME_PUTS): @R puts NAME_FIRST, @F puts NAME_FAMILY. Both are script
+ * text variables (PARAINIT does STRCOPY("Olive",NAME_FIRST) / STRCOPY("Oyl",NAME_FAMILY); the name entry child
+ * NAMEIN.COM overwrites them). Before a script has set them (or if the symbol is missing) the English defaults are used. */
+static const char *name_var(const char *sym, const char *dflt)
+{
+    const Sym *s = symtab_find(sym);
+    const char *t = (s && s->is_data) ? game_strvar(s->addr) : NULL;
+    return (t && t[0]) ? t : dflt;
+}
+const char *host_name_first(void)  { return name_var("NAME_FIRST", "Olive"); }
+const char *host_name_family(void) { return name_var("NAME_FAMILY", "Oyl"); }
+
+/* the edit buffer for ending.c (ENDING.COM works on it in place) */
+const char *host_edit_get(int *n) { if (n) *n = g_edn; return g_ed; }
+void host_edit_set(const char *s, int n)
+{
+    if (n < 0) n = 0;
+    if (n >= EDBUF) n = EDBUF - 1;
+    memcpy(g_ed, s, (size_t)n);
+    g_edn = n;
+    g_ed[n] = 0;
+}
 
 static void p_EDTX(void)
 {
@@ -213,13 +292,13 @@ static void p_EDTX(void)
     }
 }
 
-/* Inline escapes while copying: @F father's name, @R girl's name, @L line feed. */
+/* Inline escapes while copying: @R NAME_FIRST (the girl), @F NAME_FAMILY, @L line feed. */
 static int expand(const char *src, int n, char *dst, int cap)
 {
     int i, o = 0;
     for (i = 0; i < n && o < cap - 1; i++) {
         if (src[i] == '@' && i + 1 < n && (src[i + 1] == 'F' || src[i + 1] == 'R')) {
-            const char *nm = src[i + 1] == 'F' ? host_name_first() : host_name_family();
+            const char *nm = src[i + 1] == 'R' ? host_name_first() : host_name_family();   /* @R NAME_FIRST, @F NAME_FAMILY */
             while (*nm && o < cap - 1) dst[o++] = *nm++;
             i++;
         } else if (src[i] == '@' && i + 1 < n && src[i + 1] == 'L') {
@@ -233,12 +312,21 @@ static int expand(const char *src, int n, char *dst, int cap)
     return o;
 }
 
+/* name codes (@R @F) and @L of the buffer turned into text, as the original text printer had already done when it filled it */
+void host_edit_expand(void)
+{
+    static char tmp[EDBUF];
+    int n = expand(g_ed, g_edn, tmp, sizeof(tmp));
+    memcpy(g_ed, tmp, (size_t)n + 1);
+    g_edn = n;
+}
+
 /* ------------------------------------------------------------------ opening telop (ENDING.COM) */
 
 #define VV_W (47 * 8)
 #define VV_H 1380
 static u8  g_vv[VV_H][VV_W];       /* single plane virtual screen */
-static int g_tx = 5, g_ty = 300, g_cw = 70, g_lh = 22;
+static int g_tx = 5, g_ty = 300, g_lh = 22;
 static int g_roll_wait = 4, g_roll_count = 100, g_roll_step = 2;
 static int g_vx = 10, g_vy = 140, g_vsx = 47, g_vsy = 200;
 
@@ -250,8 +338,8 @@ static void telop_print(void)
     while (i < end) {
         int j = i, n, x;
         while (j < end && g_ed[j] != '\n') j++;
-        n = expand(g_ed + i, j - i, line, sizeof(line));
-        x = g_tx * 8 + ((g_cw - n) > 0 ? (g_cw - n) / 2 : 0) * 8;
+        expand(g_ed + i, j - i, line, sizeof(line));
+        x = g_tx * 8;                       /* function 6 (ending.c) has already centred the lines in the buffer */
         gfx_text(x, g_ty + row * g_lh, line, 15, 1);
         row++;
         i = j + 1;
@@ -387,6 +475,13 @@ static int cmd_window(void)
     return done;
 }
 
+/* A text argument of PARC(2,...): a STRCOPY text buffer, else a string handle (same rule as TXA). slot = argument slot of the call */
+static const char *dsk_str(int slot, int val)
+{
+    const char *s = game_strvar(bb_arg_addr(slot));
+    return s ? s : bb_str((u16)val);
+}
+
 /* MAINLP(AX=function, BX=sub ...): reached by PARC(2, function, ...). The answer goes back in BX. */
 static void dsk_run(void)
 {
@@ -399,11 +494,27 @@ static void dsk_run(void)
     case 102: if (cmd >= 0 && cmd < 9) g_cmd_off[cmd] = flag; break;   /* button off / on */
     case 201: R_BX = 1; break;                                /* user disk present */
     case 202: case 203: break;                                /* set / make user disk: nothing to do */
+    case 2: dsksel_open(); break;                             /* data select window: open, close, item set / show, header, */
+    case 3: dsksel_close(); break;                            /* select, text, side menu lines (dsksel.c, Mr Teal). The      */
+    case 4: dsksel_set((s16)R_CX, (u16)R_DX, (u16)R_SI, (u16)R_DI, (u16)R_BP, dsk_str(7, R_ES)); break;   /* argument slots: BX = */
+    case 5: dsksel_show((s16)R_CX); break;                    /* PARC's 2nd argument is the function, the rest are MAINLP's    */
+    case 6: dsksel_header(dsk_str(2, R_CX), dsk_str(3, R_DX), dsk_str(4, R_SI)); break;   /* BX CX DX SI DI BP */
+    case 7: R_BX = (s16)dsksel_select(); break;               /* answer in BX: slot 1..10, side item 11.., -1 cancel */
+    case 8: dsksel_print((s16)R_CX, dsk_str(3, R_DX)); break;
+    case 9: dsksel_side_lines((s16)R_CX); break;
     default:
-        snprintf(what, sizeof(what), "DSKTOOL(%d)", fn);      /* data select windows 2..9: save and load */
+        snprintf(what, sizeof(what), "DSKTOOL(%d)", fn);      /* anything else: not in MAINLP.ASM */
         bb_note_unimplemented(what);
         break;
     }
+}
+
+/* TMVSET / TMVEWT for ending.c: wait the ticks, or not at all once START was pressed; 1 = skip requested */
+int prims_wait_ticks(int ticks)
+{
+    u32 end = plat_ticks60() + (u32)(ticks > 0 ? ticks : 0);
+    while (!g_skip && (int)(plat_ticks60() - end) < 0) poll();
+    return g_skip;
 }
 
 /* PARC(2,function,sub,p1,p2,p3,p4,p5) = ENDING.COM MAINLP(AX=function,BX=sub,CX=p1,DX=p2,SI=p3,...) */
@@ -411,9 +522,10 @@ static void child_run(void)
 {
     int fn = R_BX, sub = R_CX, p1 = R_DX, p2 = R_SI, p3 = R_DI;
     if (g_child_dsk) { dsk_run(); return; }
+    ending_note(fn, sub, p1);                             /* keeps the text position and line height ending.c needs */
+    if (ending_run(fn, sub)) { R_BX = 0; return; }        /* 3, 4, 6, 8, 18, 19: the edit buffer functions (ending.c) */
     switch (fn) {
     case 5:  g_tx = sub; g_ty = p1; break;                /* text position */
-    case 6:  g_cw = sub; break;                           /* centring width */
     case 9:  g_roll_wait = sub; g_roll_count = p1; g_roll_step = p2; break;
     case 10: g_vx = sub; g_vy = p1; g_vsx = p2; g_vsy = p3; break;
     case 11: g_lh = sub; break;                           /* line height */
@@ -432,6 +544,7 @@ static void p_PARC(void)
     switch (R_AX) {
     case 1:                                               /* child load/run: the child is native */
         g_child_dsk = strncmp(bb_str((u16)R_SI), "DSKTOOL", 7) == 0;
+        if (strncmp(bb_str((u16)R_SI), "NAMEIN", 6) == 0) namein_run();   /* new-game input (namein.c) */
         R_AX = 0; R_BX = 0;
         break;
     case 2:  child_run(); break;
@@ -451,16 +564,91 @@ void prims_set_timer1(int ticks) { g_t1 = plat_ticks60() + (u32)(ticks > 0 ? tic
 static void p_STRSCLEAR(void) { bb_str_clear(); }
 /* Scripts the port can run so far. A LOAD of anything else ends the run and names the script,
  * so the end-of-run note shows exactly where the next slice has to continue. */
-static const char *const WIRED[] = { "PARAINIT", "OPENING", "MAINEVNT", "MAINBORN", "MAINLOOP", NULL };
+static const char *const WIRED[] = { "PARAINIT", "OPENING", "MAINEVNT", "MAINBORN", "MAINLOOP", "SCNGIRL", "SCNKENKO", "EVNT005", "EVNT007",
+                                      "EVNT011", "EVNT013", "EVNT016", "EVNT017", "EVNT020", "EVNT052",
+                                      "EVNT003", "EVNT004", "EVNT045", "EVNT046", "SCNDEATH",
+                                      "RUNNING", "SSKYUSO",
+                                      "EVNT021", "EVNT022", "EVNT026", "EVE4243S", "EVNT042S", "EVNT043S",
+                                      "EVNT010", "EVNT036", "EVNT025",
+                                      "SCNCASTL", "SCNVACAN", "EVNT044",
+                                      "EVNT015", "EVNT042", "EVNT006", "EVNT008", "KAIMONO", "EVNT041", "KRYORIYA",
+                                      "SCNSYUGO", "EECALC", "SSRUNS", "SSCOOK", "SSDANC", "SSALEND", "SSEV022", "SSARTS",
+                                      "SSBT02", "SSBT03", "SSBT04", "SSBT05", "SSBT06", "SSBT07", "SSBT08", "SSBT09", "SSBT10", "SSBT11", "SSBT12", "SSBT13", "SSBT14", "SSBT15", "SSBT16", "SSBT17", "SSBT18", "SSTOUR", "SSBFIN",
+                                      /* ending: EECALC -> EEGIRL/B/C or EEWK74 -> EEWORK -> EEWKxx / EETNxx / EEALLE -> EESTAF */
+                                      "EEALLE", "EEGIRB", "EEGIRC", "EEGIRL", "EESTAF", "EETN03", "EETN04",
+                                      "EETN07", "EETN08", "EETN09", "EETNMT", "EEWE01", "EEWE02", "EEWE03",
+                                      "EEWE04", "EEWE05", "EEWEDD", "EEWK01", "EEWK02", "EEWK03", "EEWK04",
+                                      "EEWK05", "EEWK06", "EEWK07", "EEWK08", "EEWK09", "EEWK10", "EEWK11",
+                                      "EEWK12", "EEWK13", "EEWK14", "EEWK15", "EEWK16", "EEWK17", "EEWK18",
+                                      "EEWK19", "EEWK20", "EEWK21", "EEWK22", "EEWK23", "EEWK24", "EEWK25",
+                                      "EEWK26", "EEWK27", "EEWK28", "EEWK29", "EEWK30", "EEWK31", "EEWK32",
+                                      "EEWK33", "EEWK34", "EEWK35", "EEWK36", "EEWK37", "EEWK38", "EEWK39",
+                                      "EEWK40", "EEWK41", "EEWK42", "EEWK43", "EEWK44", "EEWK45", "EEWK46",
+                                      "EEWK47", "EEWK48", "EEWK49", "EEWK50", "EEWK51", "EEWK52", "EEWK53",
+                                      "EEWK54", "EEWK55", "EEWK56", "EEWK57", "EEWK58", "EEWK59", "EEWK60",
+                                      "EEWK61", "EEWK62", "EEWK63", "EEWK64", "EEWK65", "EEWK66", "EEWK67",
+                                      "EEWK68", "EEWK69", "EEWK70", "EEWK71", "EEWK72", "EEWK73", "EEWK74",
+                                      "EEWORK",
+                                      /* after the ending the game goes on through TEST (-> MAINLOOP); TEST02 is the debug menu */
+                                      "TEST", "TEST02",
+                                      /* reached from TEST / TEST02, no unbound primitive in them */
+                                      "TEST04", "TEST05", "EVNT023", "EVNT039", "SSEV023", "SSBATL",
+                                      /* the pilgrimage (RPG): RUNNING -> RPGRUN -> RPGLOP + RPG000..003, the maps, the camp menu, the events */
+                                      "RPGRUN", "RPGLOP", "RPG000", "RPG001", "RPG002", "RPG003", "RPGCMP", "RPGMNS", "RPGMEN", "RPGDWN", "EVNTBSIN",
+                                      "EVNTBSN2", "EVNTBSN3", "RPZ01N", "RPZ02N", "RPZ03N", "RPZ04N", "RPZ05N", "RPZ06N", "RPZ07N", "RPZ08N",
+                                      "RPZ09N", "RPZ10N", "RPZ11N", "RPZ12N", "RPZ13N", "RPZ14N", "RPZ15N", "RPZ16N", "RPZ17N", "RPZ18N", "RPZ19N",
+                                      "RPZ20N", "RPZ21N", "RPZ22N", "RPZ23N", "RPZ24N", "RPZ25N", "RPY01N", "RPY02N", "RPY03N", "RPY04N", "RPY05N",
+                                      "RPY06N", "RPY07N", "RPY08N", "RPY09N", "EVNT028", "EVNT029", "EVNT030", "EVNT031", "EVNT032", "EVNT033",
+                                      "EVNT034", "EVNT035", "EVNT047", "EVNT048", "EVNT049",
+                                      NULL };
+
+static int is_wired(const char *name, size_t len)
+{
+    int i;
+    for (i = 0; WIRED[i]; i++)
+        if (strlen(WIRED[i]) == len && strncmp(name, WIRED[i], len) == 0) return 1;
+    return 0;
+}
+
+/* LOAD("A,B,..."): bb_load() joins the scripts of a comma list into one text (first name = the script's name), so the
+ * list may run only when every name in it is wired. */
+static int load_ok(const char *list)
+{
+    const char *p = list;
+    if (!*p) return 0;
+    for (;;) {
+        const char *e = strchr(p, ',');
+        size_t len = e ? (size_t)(e - p) : strlen(p);
+        if (!is_wired(p, len)) return 0;
+        if (!e) return 1;
+        p = e + 1;
+    }
+}
+
+/* the first name of the list that is not wired, for the "Next script to port" message (the whole text if none) */
+static const char *load_first_unwired(const char *list)
+{
+    static char buf[64];
+    const char *p = list;
+    for (;;) {
+        const char *e = strchr(p, ',');
+        size_t len = e ? (size_t)(e - p) : strlen(p);
+        if (!is_wired(p, len)) {
+            if (len >= sizeof(buf)) len = sizeof(buf) - 1;
+            memcpy(buf, p, len); buf[len] = 0;
+            return buf;
+        }
+        if (!e) return list;
+        p = e + 1;
+    }
+}
 
 static void p_LOAD(void)
 {
     const char *n = bb_str((u16)R_SI);
-    int i;
     win_flush_all();
-    for (i = 0; WIRED[i]; i++)
-        if (strcmp(n, WIRED[i]) == 0) { bb_request_load(n); return; }
-    bb_stop(n);
+    if (load_ok(n)) { bb_request_load(n); return; }
+    bb_stop(load_first_unwired(n));
 }
 
 static void p_WAIT1(void)       /* wait for TIMER1 to run out */
@@ -623,6 +811,7 @@ static void win_clear_text(Win *w)
     int x = win_tx(w), y = win_ty(w);
     gfx_box(x, y, x + d->tw * 8 - 1, y + d->th - 1, WIN_BG);
     w->cx = 0; w->cy = 0; w->soft = 0; w->wn = 0;
+    txfeed_count_reset();                   /* TKTCLR */
 }
 
 /* move the text area up by one line step and clear the bottom line */
@@ -654,9 +843,12 @@ static void win_draw_chars(Win *w, const char *s, int n)
     int i;
     for (i = 0; i < n; i++) {
         char t[2];
+        u32 end = 0;
+        int fw = feed_start((int)(w - g_win), &end);
         t[0] = s[i]; t[1] = 0;
         gfx_text(win_tx(w) + w->cx * 8, win_ty(w) + w->cy * d->step, t, WIN_TEXT, 0);
         w->cx++;
+        if (fw) feed_wait(end);
     }
     if (n > 0) w->soft = 0;
 }
@@ -707,7 +899,13 @@ static int is_alnum(int c)
 static void win_feed(Win *w, unsigned char ch, unsigned char next)
 {
     if (ch == '\n') { win_flush(w); win_newline(w, 0); return; }
-    if (ch == ' ')  { win_flush(w); win_space(w); return; }
+    if (ch == ' ')  {
+        u32 end = 0;
+        win_flush(w);
+        win_space(w);
+        if (feed_start((int)(w - g_win), &end)) feed_wait(end);     /* the original puts the blank too */
+        return;
+    }
     if (ch < 0x20) return;
     if (w->wn >= WORD_MAX - 1) win_flush(w);
     w->word[w->wn++] = (char)ch;
@@ -723,6 +921,7 @@ static void win_puts(const char *s, int n)
     int i, m;
     if (!w->open) return;
     m = expand(s, n, buf, sizeof(buf));
+    g_feed_cut = 0;
     for (i = 0; i < m; i++) {
         unsigned char ch = (unsigned char)buf[i];
         unsigned char nx = (i + 1 < m) ? (unsigned char)buf[i + 1] : 0;
@@ -760,6 +959,18 @@ static void p_TXPOINT(void)
     win_puts(buf, (int)strlen(buf));
 }
 
+/* TXS2KETA(value): UNIT_S_S2KETA of UNITSTR.ASM. The value as 5 decimal digits, the last two behind a '.', leading zeros of
+ * the integer part blank but its last digit kept: 123 -> "  1.23", 5 -> "  0.05" (always 6 characters, no left-justify:
+ * the STRSPL call is commented out in the source). */
+static void p_TXS2KETA(void)
+{
+    char d[8], buf[8];
+    snprintf(d, sizeof(d), "%05u", (unsigned)(u16)R_AX);
+    buf[0] = d[0]; buf[1] = d[1]; buf[2] = d[2]; buf[3] = '.'; buf[4] = d[3]; buf[5] = d[4]; buf[6] = 0;
+    if (buf[0] == '0') { buf[0] = ' '; if (buf[1] == '0') buf[1] = ' '; }
+    win_puts(buf, 6);
+}
+
 /* TXLC(type, x, y, facepos) */
 static void p_TXLC(void)
 {
@@ -777,6 +988,7 @@ static void p_TXOPEN(void)
     if (!win_valid(t)) return;
     if (t != g_cur) win_flush(wcur());
     g_cur = t;
+    txfeed_count_reset();                   /* WID_TEXT_OPEN: TKTSTL, TKTCLR */
     w = &g_win[t];
     d = &WDEF[t];
     if (w->open) return;
@@ -808,6 +1020,18 @@ static void p_TXCLOSE(void)
     w->wn = 0;
 }
 
+/* TXSLCT(type) = WID_TEXT_STRIME: make window `type` the current text window again. No frame, no clear: it only reloads the
+ * window location and style tables and TKTSTL (which swaps in that window's saved cursor and zeroes the typing counter).
+ * Scripts call it after a SLCT / disk window has left another window (often a closed one) as the current one. */
+static void p_TXSLCT(void)
+{
+    int t = R_AX;
+    if (!win_valid(t)) return;
+    if (t != g_cur) win_flush(wcur());
+    g_cur = t;
+    txfeed_count_reset();
+}
+
 static void txface_name(const char *name)
 {
     Win *w = wcur();
@@ -829,6 +1053,19 @@ static void p_TXGIRL(void)
     char name[16];
     if (face < 0 || face > 18) face = 0;
     snprintf(name, sizeof(name), "%s%c", age > 13 ? "FACE14" : "FACE10", 'A' + face);
+    txface_name(name);
+}
+
+/* TXSYU(syugo): the guardian star's face in the text window. PICTUER.ASM PT_FACE_SYUGO builds the file name
+ * "F1xx" with xx = 87 + syugo (0 sun, 1 moon, 2 Mars, 3 Mercury, 4 Jupiter, 5 Venus, 6 Saturn, 7 Uranus,
+ * 8 Neptune, 9 Pluto), so F187..F196 (FG.LBX). WID_TEXT_FACESYUGO puts it in the face frame like TXGIRL.
+ * The source does not range check; here a value outside 0..9 is ignored. (Mr Teal) */
+static void p_TXSYU(void)
+{
+    int star = R_AX;
+    char name[16];
+    if (star < 0 || star > 9) { plog("TXSYU: star %d out of range", star); return; }
+    snprintf(name, sizeof(name), "F1%02d", 87 + star);
     txface_name(name);
 }
 
@@ -873,7 +1110,13 @@ void host_direct(int ch)
         win_flush(w);
         if (w->open) win_newline(w, 0);
         break;
-    default: break;      /* @T and @1..@9 (text speed / parameters) are not needed here */
+    case 'T':                /* WID_TEXT_TIMER: reading wait, from the characters shown since the last clear */
+        win_flush(w);
+        feed_wait(plat_ticks60() + (u32)txfeed_reading_ticks());
+        break;
+    default:
+        if (ch >= '1' && ch <= '9') txfeed_count_reset();   /* @1..@9 = WID_TEXT_STRIME: TKTSTL (window selection itself is not done here) */
+        break;
     }
 }
 
@@ -911,11 +1154,65 @@ static void slc_draw(char items[][SLC_ITEM], int n, int sel, int x, int y, int w
     }
 }
 
+/* Settings window, reached from the title menu (the script knows nothing about it). One row so far: the music the
+ * game plays. On the PSP it toggles between the P.M.D. FM synth and General MIDI through sceSasCore; on other
+ * targets only the FM synth exists, so the row just says so. */
+#define SET_ROWS 2
+static const char *set_music_text(void)
+{
+    return music_mode() == MUSIC_SAS ? "Music: General MIDI (PSP SAS)" : "Music: P.M.D. FM synth";
+}
+
+static void settings_draw(int sel, int x, int y, int w, int h)
+{
+    int i;
+    const char *rows[SET_ROWS];
+    rows[0] = set_music_text();
+    rows[1] = "Back";
+    gfx_box(x, y, x + w - 1, y + h - 1, WIN_EDGE);
+    gfx_box(x + 2, y + 2, x + w - 3, y + h - 3, WIN_BG);
+    gfx_text(x + 12, y + 8, "Settings", WIN_TEXT, 0);
+    for (i = 0; i < SET_ROWS; i++) {
+        int ty = y + 34 + i * 20;
+        if (i == sel) gfx_box(x + 4, ty - 2, x + w - 5, ty + 17, WIN_EDGE);
+        gfx_text(x + 12, ty, rows[i], i == sel ? WIN_BG : WIN_TEXT, 0);
+    }
+}
+
+static void settings_menu(void)
+{
+    const char *longest = "Music: General MIDI (PSP SAS)";
+    int w = gfx_text_w(longest) + 32, h = 34 + SET_ROWS * 20 + 8;
+    int x = (GFX_W - w) / 2, y = 110, sel = 0, done = 0;
+    Pat back;
+    memset(&back, 0, sizeof(back));
+    gfx_get(&back, x, y, w, h);
+    settings_draw(sel, x, y, w, h);
+    while (!done) {
+        u32 e;
+        plat_frame();
+        e = plat_pressed();
+        if (e & PM2_BTN_UP)   { sel = (sel + SET_ROWS - 1) % SET_ROWS; settings_draw(sel, x, y, w, h); }
+        if (e & PM2_BTN_DOWN) { sel = (sel + 1) % SET_ROWS;            settings_draw(sel, x, y, w, h); }
+        if (sel == 0 && (e & (PM2_BTN_LEFT | PM2_BTN_RIGHT | PM2_BTN_CIRCLE)) && music_sas_available()) {
+            music_set_mode(music_mode() == MUSIC_SAS ? MUSIC_FM : MUSIC_SAS);
+            settings_draw(sel, x, y, w, h);
+        } else if (sel == 1 && (e & PM2_BTN_CIRCLE)) {
+            done = 1;
+        }
+        if (e & PM2_BTN_CROSS) done = 1;
+        if (e & PM2_BTN_START) g_skip = 1;
+    }
+    gfx_put(&back, x, y, 0);
+    pat_free(&back);
+}
+
 /* SLCT("a,b,c") / SLCTX: choose with up/down and CIRCLE; CROSS cancels (-1) unless cancelling is disabled.
  * Result: ISLCT and DX = chosen index from 0. */
 static void slc_run(int allow_cancel)
 {
     char items[SLC_MAX][SLC_ITEM];
+    int map[SLC_MAX];                       /* shown row -> index the script knows, -1 = Settings */
     const char *s = bb_str((u16)R_SI);
     int n = 0, i, k, w, h, x, y, sel = 0, maxw = 0, result = -2;
     Pat back;
@@ -931,6 +1228,14 @@ static void slc_run(int allow_cancel)
         n++;
     }
     if (n == 0) return;
+    for (i = 0; i < n; i++) map[i] = i;
+    if (n >= 2 && n < SLC_MAX && strncmp(items[0], "Begin a new game", 16) == 0) {
+        /* the title menu: Settings goes in below "Begin a new game" and "Restore saved game" */
+        for (i = n; i > 2; i--) { memcpy(items[i], items[i - 1], SLC_ITEM); map[i] = map[i - 1]; }
+        snprintf(items[2], SLC_ITEM, "Settings");
+        map[2] = -1;
+        n++;
+    }
     for (i = 0; i < n; i++) { int tw = gfx_text_w(items[i]); if (tw > maxw) maxw = tw; }
     w = maxw + 32;
     h = n * 20 + 12;
@@ -950,7 +1255,10 @@ static void slc_run(int allow_cancel)
         e = plat_pressed();
         if (e & PM2_BTN_UP)   { sel = (sel + n - 1) % n; slc_draw(items, n, sel, x, y, w, h); }
         if (e & PM2_BTN_DOWN) { sel = (sel + 1) % n;     slc_draw(items, n, sel, x, y, w, h); }
-        if (e & PM2_BTN_CIRCLE) result = sel;
+        if (e & PM2_BTN_CIRCLE) {
+            if (map[sel] < 0) { settings_menu(); slc_draw(items, n, sel, x, y, w, h); }
+            else result = map[sel];
+        }
         if ((e & PM2_BTN_CROSS) && allow_cancel) result = -1;
         if (e & PM2_BTN_START) g_skip = 1;
     }
@@ -961,6 +1269,21 @@ static void slc_run(int allow_cancel)
 }
 
 static void p_SLCT(void)  { slc_run(1); }
+
+/* For musya.c, WWMUSYA(15, "a,b,c", flag): the same window as SLCT with the list taken from SI. Returns the chosen index from 0.
+ * No cancel (the RPG select window of the original has none we know of; CROSS would otherwise end a pilgrimage by accident).
+ * ISLCT and DX are left as they were: the original returns the answer in BX only. */
+int prims_select(void)
+{
+    const Sym *is = symtab_find("ISLCT");
+    s16 keep_isl = (is && is->is_data) ? g_var[is->addr] : 0, keep_dx = R_DX;
+    int r;
+    slc_run(0);
+    r = (s16)R_DX;
+    R_DX = keep_dx;
+    if (is && is->is_data) g_var[is->addr] = keep_isl;
+    return r;
+}
 static void p_SLCTX(void) { slc_run(0); }
 
 static const PrimEntry TABLE[] = {
@@ -977,19 +1300,24 @@ static const PrimEntry TABLE[] = {
     { "PTCLR",     p_PTCLR },
     { "PTGT",      p_PTGT },
     { "PTX",       p_PTX },
+    { "PTM",       p_PTM },
+    { "PTMD",      p_PTMD },
     { "PTMF",      p_PTMF },
     { "PTPLT",     p_PTPLT },
     { "EDTX",      p_EDTX },
     { "TXLC",      p_TXLC },
     { "TXOPEN",    p_TXOPEN },
     { "TXCLOSE",   p_TXCLOSE },
+    { "TXSLCT",    p_TXSLCT },
     { "TXFACE",    p_TXFACE },
     { "TXGIRL",    p_TXGIRL },
+    { "TXSYU",     p_TXSYU },
     { "TXT",       p_TXT },
     { "TXA",       p_TXA },
     { "TXLF",      p_TXLF },
     { "TXGOLD",    p_TXGOLD },
     { "TXPOINT",   p_TXPOINT },
+    { "TXS2KETA",  p_TXS2KETA },
     { "SLCT",      p_SLCT },
     { "SLCTX",     p_SLCTX },
     { "SLCPOS",    p_SLCPOS },
@@ -1017,3 +1345,10 @@ int prims_wait_button(int max_ticks)
     while ((int)(plat_ticks60() - end) < 0 && !g_ok && !g_skip) poll();
     return g_ok || g_skip;
 }
+
+/* ------------------------------------------------------------------ exports for ivent.c (WWIVENT)
+ * The pattern banks (PTBK) and the PT1 loader are private to this file; the event picture window works on the same
+ * banks as the scripts do (WWIVENT(6, ...) names the banks, and scripts fill and read them with PTBK / PTGT / PTX). */
+struct Bank *prims_bank(int n) { return (n < 0 || n >= BANKS) ? NULL : &g_bank[n]; }
+int prims_load_pt1(struct Bank *b, const char *name) { return load_pt1(b, name); }
+void prims_flush_text(void) { win_flush_all(); }

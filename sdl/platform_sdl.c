@@ -10,6 +10,7 @@
 #include "platform.h"
 #include "gfx.h"
 #include "pmd.h"
+#include "music.h"
 #include "log.h"
 
 #include <SDL.h>
@@ -251,7 +252,7 @@ u32 plat_pressed(void) { u32 e = g_edge; g_edge = 0; return e; }
 
 void plat_exit(void)
 {
-    pmd_shutdown();
+    music_shutdown();
     if (g_ctl) SDL_GameControllerClose(g_ctl);
     if (g_tex) SDL_DestroyTexture(g_tex);
     if (g_ren) SDL_DestroyRenderer(g_ren);

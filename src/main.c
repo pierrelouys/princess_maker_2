@@ -10,6 +10,7 @@
 #include "common.h"
 #include "fs.h"
 #include "gfx.h"
+#include "gaiji.h"
 #include "pt1.h"
 #include "platform.h"
 #include "symtab.h"
@@ -72,6 +73,7 @@ int main(int argc, char **argv)
     log_stage("font_load");
     rc = font_load("PM2.EXE");
     plog("main: font_load rc=%d ready=%d", rc, font_ready());
+    gaiji_load("PM2.EXE");      /* 16x16 user-defined characters of the English build (window labels) */
     /* the original's start-up screen: names of the library members, shown while everything is read */
     loadscr_begin();
     fs_preload(loadscr_name);

@@ -6,6 +6,7 @@
  */
 #include "platform.h"
 #include "pmd.h"
+#include "music.h"
 #include "gfx.h"
 #include "log.h"
 
@@ -195,7 +196,7 @@ u32 plat_pressed(void) { u32 e = g_edge; g_edge = 0; return e; }
 
 void plat_exit(void)
 {
-    pmd_shutdown();
+    music_shutdown();
     plog("plat_exit: GU term, exit game");
     sceGuDisplay(GU_FALSE);
     sceGuTerm();

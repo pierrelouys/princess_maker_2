@@ -1,7 +1,7 @@
 # Native PSP target. Shared game code is in ../src, PSP-only code in src/ here.
 TARGET = PM2PORT
 CORE = ../src
-CORE_OBJS = fs pt1 gfx font_fallback symtab calendar game bb prims pmd loadscr main
+CORE_OBJS = fs gaiji dsksel savedata ending pt1 gfx font_fallback symtab calendar game bb prims pmd mmd sasb music musya loadscr mainscr pcalc items itemwin wingrp vvram anime util helpers schedule txfeed tour iconwin profwin ivent girlwin namein main
 OBJS = $(addprefix $(CORE)/,$(addsuffix .o,$(CORE_OBJS))) src/platform_psp.o src/log_psp.o
 
 INCDIR = $(CORE)
@@ -10,7 +10,7 @@ CXXFLAGS = $(CFLAGS) -fno-exceptions -fno-rtti
 ASFLAGS = $(CFLAGS)
 # PSPSDK build.mak/specs already link -lpspuser and -lpsputility.
 # List only additional libraries here to avoid duplicate/out-of-order import stubs.
-LIBS = -lpspgu -lpspaudio -lm
+LIBS = -lpspgu -lpspaudio -lpspsascore -lm
 
 BUILD_PRX = 1
 PSP_FW_VERSION = 660

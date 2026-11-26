@@ -25,3 +25,7 @@ The public `arc_conv` source file `https://github.com/amayra/arc_conv/blob/maste
 ## SDL2 (generic target)
 
 The generic target builds against SDL2 (zlib license, https://libsdl.org). It is linked, not bundled; `SDL2.dll` is copied by `build.sh` from the local SDL2 installation.
+
+## TimGM6mb SoundFont (PSP General MIDI music option)
+
+`data/PM2GM.BNK` is converted from `TimGM6mb.sf2`, Copyright 2004 Tim Brechbill and 2010 David Bolton, licensed under the GNU General Public License version 2 (upstream: https://github.com/musescore/musescore-old, also packaged by Debian as timgm6mb-soundfont). The upstream notes say some samples were made by the author and the others are public domain or GPL. The bank is a derived work of that SoundFont and is distributed under the GPL-2; the full license text is at https://www.gnu.org/licenses/old-licenses/gpl-2.0.html. `tools/sf2_to_bank.py` is the converter that produced it (written for this project, MIT like the other new tools; it was run once and is not needed to build or play).

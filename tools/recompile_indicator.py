@@ -14,6 +14,12 @@ The game is measured in two parts, and the headline is their plain average:
 Which primitives are bound is read from the tables in src/*.c. A bound primitive whose function calls
 bb_note_unimplemented() is partial. tools/port-map.csv can mark further primitives partial (kind=prim).
 Everything is static analysis of the source tree; nothing is compiled or run.
+
+Reading it: the script half only counts scripts that are WIRED (they can actually run in the port). An unwired
+script counts 0 however complete its primitives are. So the number rises by wiring in more scripts and by closing
+the gaps inside the wired ones, which is also the order of work (docs/AGENTS.md, "Priorities"). The partial = 0.5
+rule is coarse: a primitive counts as partial for every call, even when the wired scripts only use the functions
+of it that exist (PIC and PARC are like that today: see "Gaps inside the wired scripts" in the report).
 """
 from __future__ import annotations
 import csv, re, sys
@@ -138,6 +144,9 @@ def report(m: dict) -> str:
          f"- Native source: **{m['native_pct']:.1f}%** of {m['nl']:,} lines in {m['nfiles']} PC-9801 assembly files ported",
          '', 'Headline = average of the two. Full counts 1, partial counts 0.5, missing 0. '
          'Static analysis of the source tree (`tools/recompile_indicator.py`); nothing is compiled or run by the indicator.', '',
+         'How to read it: only wired scripts (the ones that can run in the port, `WIRED` in `src/prims.c`) count in the '
+         'script half; an unwired script counts 0 however complete its primitives are. The number moves by wiring in more '
+         'scripts and by closing the gaps inside the wired ones, in that order of priority (`docs/AGENTS.md`, Priorities).', '',
          '## Scripts', '',
          f"Wired into the port: {len(m['per_script'])} of {len(m['calls'])} scripts "
          f"({sum(v[0] for v in m['per_script'].values()):,} of {m['total']:,} calls). "
@@ -145,7 +154,19 @@ def report(m: dict) -> str:
          f"{sum(1 for v in m['bound'].values() if v == 'partial')} partial.", '',
          '| Wired script | Primitive calls | Of which native |', '|---|---|---|']
     L += [f"| {n} | {c} | {p:.0f}% |" for n, (c, p) in m['per_script'].items()]
-    L += ['', 'Biggest gaps by call count (primitive, calls in all scripts, state):', '']
+    gaps, where = Counter(), defaultdict(Counter)
+    for sname in sorted(m['wired']):
+        for prim, k in m['calls'].get(sname, Counter()).items():
+            if m['bound'].get(prim, 'none') != 'full':
+                gaps[prim] += k
+                where[prim][sname] += k
+    L += ['', 'Gaps inside the wired scripts (do these first): primitives that are not fully bound, with their calls '
+              'in the wired scripts. A partial one may only be partial in functions these scripts never call.', '',
+          '| Primitive | State | Calls | Where |', '|---|---|---|---|']
+    for prim, k in sorted(gaps.items(), key=lambda kv: (-kv[1], kv[0])):
+        place = ', '.join(f'{n} {c}' for n, c in sorted(where[prim].items()))
+        L.append(f"| `{prim}` | {m['bound'].get(prim, 'not bound')} | {k} | {place} |")
+    L += ['', 'Biggest gaps by call count in ALL scripts (most of these scripts are not wired yet; primitive, calls, state):', '']
     for p, k in m['missing'].most_common(20):
         L.append(f"- `{p}` {k} - {m['bound'].get(p, 'not bound')}")
     L += ['', '## Native source', '', '| Directory | Files | Lines | Ported |', '|---|---|---|---|']

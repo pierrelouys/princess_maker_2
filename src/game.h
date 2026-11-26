@@ -4,6 +4,9 @@
 #include "common.h"
 
 void game_init(void);                       /* binds the primitives of game.c; needs symtab_load() */
+int  game_randam(int max);                  /* RANDAM(max): 1..max, for other modules */
+void game_palet_set(int rec);                /* palette record rec of PALET.PT1 = base palette, normal brightness (PALET_SET) */
+void game_set_strvar(int word_addr, const char *text);   /* write a text variable like STRCOPY */
 const char *game_strvar(int word_addr);     /* text kept in a script text buffer by STRCOPY, or NULL */
 
 #endif

@@ -10,8 +10,8 @@ if(NOT CMAKE_BUILD_TYPE)
 endif()
 
 set(PM2_CORE
-  src/bb.c src/calendar.c src/font_fallback.c src/fs.c src/game.c src/gfx.c src/loadscr.c
-  src/main.c src/pmd.c src/prims.c src/pt1.c src/symtab.c)
+  src/bb.c src/calendar.c src/font_fallback.c src/fs.c src/gaiji.c src/game.c src/gfx.c src/loadscr.c
+  src/dsksel.c src/savedata.c src/ending.c src/girlwin.c src/helpers.c src/iconwin.c src/items.c src/itemwin.c src/ivent.c src/main.c src/mainscr.c src/mmd.c src/music.c src/musya.c src/namein.c src/pcalc.c src/pmd.c src/prims.c src/profwin.c src/pt1.c src/sasb.c src/schedule.c src/symtab.c src/tour.c src/txfeed.c src/util.c src/anime.c src/vvram.c src/wingrp.c)
 set(PM2_SDL_BACKEND sdl/platform_sdl.c sdl/log_sdl.c)
 
 find_package(SDL2 REQUIRED)

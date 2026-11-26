@@ -2,11 +2,13 @@
 
 The supplied source is 8086/PC-9801-oriented assembly and associated script/tool files. Treat it as a behavioral reference, not portable source. The source archive contains 445 files, about 7.78 MB extracted.
 
+**How this repository uses it.** The port is a native C engine that runs the original scripts; this source is the specification for what each primitive does (behaviour, rules, timing, quirks), not code to translate. Do not port planes, segments, VRAM offsets, BIOS or port I/O; port the observable behaviour and name the routine you followed in a comment. The English build is the DOS/V one: where the tree has a pair (`V98*.ASM` for the PC-98, `VPC*.ASM` for DOS/V), follow the `VPC*` one (for example `KOSO2/VPCTIMER.ASM` ticks at 60 Hz, the PC-98 timer at 56.4 Hz).
+
 | Directory | Files in supplied tree | Primary role indicated by README / source layout | Porting use |
 |---|---:|---|---|
 | `PM2/KOSO` | 35 direct files, plus `misc/` | core program, script/runtime and compiler-related modules (`BB*`), build/control files | trace high-level state and command dispatch; don't port DOS/BIOS I/O |
 | `PM2/KOSO2` | 67 | graphics, display, keyboard/mouse, hardware ports | infer drawing flow and input semantics only |
-| `PM2/KOSO3` | 14 | file access and EMS/memory management | reference resource lifecycle; replace with a PSP resource manager |
+| `PM2/KOSO3` | 14 | file access and EMS/memory management | reference resource lifecycle; replace with the port's resource layer (`src/fs.c`) |
 | `PM2/KOSO4` | 26 | windows and UI modules | map UI state/transitions; replace renderer |
 | `PM2/KOSO5` | 8 | icons and palette | useful for palette/UI concepts; directory is smaller than README describes |
 | `PM2/KOSO6` | 11 | parameters and stat logic | likely high-value source for deterministic game rules; trace dependencies |

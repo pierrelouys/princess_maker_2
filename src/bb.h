@@ -22,6 +22,7 @@
 /* strings are 16-bit handles: 0 = empty, 1..0x7FFF permanent literals, 0x8000.. temporary */
 const char *bb_str(u16 handle);
 u16         bb_str_temp(const char *s);
+u16         bb_str_perm(const char *s);      /* permanent handle (interned like a script literal); "" = 0 */
 void        bb_str_clear(void);
 
 int  bb_init(void);                         /* needs symtab_load() first */
@@ -41,7 +42,7 @@ int  bb_arg_addr(int slot);                      /* variable word address behind
 void host_print_line(const u8 *s, int n);   /* "..." statement: print, then line feed */
 void host_direct(int ch);                   /* @P @C @L @T @1..@9 */
 void host_edit_append(const char *s, int n);/* text captured by @G ... @@ */
-const char *host_name_first(void);          /* @F father */
-const char *host_name_family(void);         /* @R daughter */
+const char *host_name_first(void);          /* NAME_FIRST: what @R prints (the girl) */
+const char *host_name_family(void);         /* NAME_FAMILY: what @F prints */
 
 #endif

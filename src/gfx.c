@@ -1,6 +1,7 @@
 /* gfx.c - software drawing into the indexed frame buffer. */
 #include "gfx.h"
 #include "fs.h"
+#include "gaiji.h"
 
 extern const u8 g_font_fallback[96 * 8];
 static u8 g_font[96 * 8];
@@ -222,8 +223,16 @@ int font_load(const char *exe_name)
     return found ? 0 : -1;
 }
 
+/* gfx_text_mask(): the same glyph code drawing into a byte buffer instead of the screen */
+static u8 *g_sink;
+static int g_sink_w, g_sink_h;
+
 static void put_px(int x, int y, int c)
 {
+    if (g_sink) {
+        if (x >= 0 && x < g_sink_w && y >= 0 && y < g_sink_h) g_sink[(size_t)y * (size_t)g_sink_w + (size_t)x] = (u8)c;
+        return;
+    }
     if (x >= 0 && x < GFX_W && y >= 0 && y < GFX_H) gfx_fb[y][x] = (u8)c;
 }
 
@@ -240,21 +249,64 @@ static void glyph(int x, int y, int ch, int color)
     }
 }
 
-int gfx_text_w(const char *s) { return (int)strlen(s) * 8; }
+/* 16x16 gaiji glyph (gaiji.c): 2 bytes per row, bit 7 of the first byte is the left pixel */
+static void glyph16(int x, int y, const u8 *g, int color)
+{
+    int r, c;
+    for (r = 0; r < 16; r++) {
+        unsigned bits = ((unsigned)g[r * 2] << 8) | g[r * 2 + 1];
+        for (c = 0; c < 16; c++)
+            if (bits & (0x8000u >> c)) put_px(x + c, y + r, color);
+    }
+}
+
+/* Draw s with its top left at (x, y) into dst (w x h bytes, row by row); glyph pixels are set to 1. The screen is not touched. */
+void gfx_text_mask(int x, int y, const char *s, u8 *dst, int w, int h)
+{
+    int dirty = gfx_dirty;
+    g_sink = dst; g_sink_w = w; g_sink_h = h;
+    gfx_text(x, y, s, 1, 0);
+    g_sink = NULL;
+    gfx_dirty = dirty;
+}
+
+/* Width of a string in pixels: 8 per byte, except a gaiji code (0xF0xx of the English build) which is one 16 px glyph. */
+int gfx_text_w(const char *s)
+{
+    int w = 0;
+    while (*s) {
+        if (gaiji_glyph((u8)s[0], (u8)s[1])) { w += 16; s += 2; }
+        else { w += 8; s++; }
+    }
+    return w;
+}
 
 void gfx_text(int x, int y, const char *s, int color, int outline)
 {
     int cx = x;
     const char *p;
+    const u8 *g;
     if (!g_font_ok) return;
     if (outline) {
-        for (p = s, cx = x; *p; p++, cx += 8) {
-            glyph(cx - 1, y, (u8)*p, 0);
-            glyph(cx + 1, y, (u8)*p, 0);
-            glyph(cx, y - 1, (u8)*p, 0);
-            glyph(cx, y + 1, (u8)*p, 0);
+        for (p = s, cx = x; *p; ) {
+            if ((g = gaiji_glyph((u8)p[0], (u8)p[1])) != NULL) {
+                glyph16(cx - 1, y, g, 0);
+                glyph16(cx + 1, y, g, 0);
+                glyph16(cx, y - 1, g, 0);
+                glyph16(cx, y + 1, g, 0);
+                p += 2; cx += 16;
+            } else {
+                glyph(cx - 1, y, (u8)*p, 0);
+                glyph(cx + 1, y, (u8)*p, 0);
+                glyph(cx, y - 1, (u8)*p, 0);
+                glyph(cx, y + 1, (u8)*p, 0);
+                p++; cx += 8;
+            }
         }
     }
-    for (p = s, cx = x; *p; p++, cx += 8) glyph(cx, y, (u8)*p, color);
+    for (p = s, cx = x; *p; ) {
+        if ((g = gaiji_glyph((u8)p[0], (u8)p[1])) != NULL) { glyph16(cx, y, g, color); p += 2; cx += 16; }
+        else { glyph(cx, y, (u8)*p, color); p++; cx += 8; }
+    }
     gfx_dirty = 1;
 }

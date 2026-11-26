@@ -705,6 +705,93 @@ static int song_load(Song *s, u8 *data, int size, int id)
     return 0;
 }
 
+/* ------------------------------------------------------------------ sound effects (MUSIC(6,n), PM2EFC.EFC) */
+
+/* PM2EFC.EFC (member of ROOT.LBX, 912 bytes) is laid out like a .M file without the leading byte: a table of 128
+ * words at offset 0, word n = start of effect n (effect 0 is a lone 0x80, the entries from 17 up point into
+ * 0x80 padding), the effect data, then the tone records at the offset in the last table word (10 bytes each: id,
+ * then the nine OPL bytes; the list ends with 00 FF) - the same tone records as the songs. Each effect is one part
+ * in the ordinary command language (FF tone, FD volume, F2/F1 LFO, F9/F8/F3 loops, 80 end). The original hands the
+ * number to the resident driver (DSOUND.ASM SNDON: FM_EFFECT_ON, AL = effect number), which plays it on its own FM
+ * channel next to the music; here it is one more part with its own voice, mixed over the song and played even
+ * when no song is running. A new effect cuts the one still sounding. Effects run at the driver's default tempo
+ * (timer B 200); no effect sets another one. Not checked: how the real driver scales an effect's volume against
+ * the song (the mix level here is the same as for a song part). */
+
+static Song           g_efc;
+static u8            *g_efc_orig;         /* pristine copy: counted loops write their counters into the data */
+static int            g_efc_size;
+static int            g_efc_loaded;       /* 1 = parsed, -1 = missing (do not retry) */
+static volatile int   g_efc_req;          /* effect number + 1, 0 = none (main thread -> audio thread) */
+static int            g_efc_on;           /* audio thread: an effect part or voice is alive */
+
+static int efc_load(void)
+{
+    u32 sz = 0;
+    u8 *d;
+    int i, toff;
+    if (g_efc_loaded) return g_efc_loaded > 0;
+    g_efc_loaded = -1;
+    d = fs_read("PM2EFC.EFC", &sz);
+    if (!d || sz < 300) { free(d); return 0; }
+    g_efc_orig = d;
+    g_efc_size = (int)sz;
+    g_efc.data = (u8 *)malloc(sz);
+    if (!g_efc.data) { free(d); g_efc_orig = NULL; return 0; }
+    memcpy(g_efc.data, d, sz);
+    g_efc.size = (int)sz;
+    patch_parse(&g_efc.deftone, DEFTONE);
+    g_efc.nton = 0;
+    toff = rd16(d, 254);
+    while (toff > 0 && toff + 10 <= (int)sz && g_efc.nton < MAXTONE) {
+        if (d[toff] == 0x00 && d[toff + 1] == 0xFF) break;
+        g_efc.tid[g_efc.nton] = d[toff];
+        patch_parse(&g_efc.tone[g_efc.nton], d + toff + 1);
+        g_efc.nton++;
+        toff += 10;
+    }
+    for (i = 0; i < NPARTS; i++) g_efc.part[i].active = 0;
+    g_efc_loaded = 1;
+    return 1;
+}
+
+/* audio thread: start effect n */
+static void efc_start(int n)
+{
+    Song *s = &g_efc;
+    Part *p = &s->part[0];
+    int off;
+    if (g_efc_loaded <= 0 || n < 0 || n >= 127) return;
+    voice_kill(&p->v);
+    memcpy(s->data, g_efc_orig, (size_t)g_efc_size);
+    memset(p, 0, sizeof(*p));
+    off = rd16(s->data, 2 * n);
+    set_tempo(s, 200);
+    s->acc = 0.0f;
+    p->pos = off;
+    p->vol = 44;
+    p->rem = 1;
+    p->off = 1;
+    p->active = (off > 0 && off < s->size && s->data[off] != 0x80) ? 1 : 0;
+    g_efc_on = 1;
+}
+
+/* audio thread, once per SUB block: advance and mix the effect part */
+static void efc_block(float *mix)
+{
+    Song *s = &g_efc;
+    Part *p = &s->part[0];
+    if (!g_efc_on) return;
+    s->acc -= (float)SUB;
+    while (s->acc <= 0.0f) {
+        part_tick(s, p);
+        s->acc += s->spt;
+    }
+    if (!g_playing) lfo_global_step();      /* the song block does it when a song is running */
+    voice_block(&p->v, mix);
+    if (!p->active && !p->v.on) g_efc_on = 0;
+}
+
 /* ------------------------------------------------------------------ audio thread and mailbox */
 
 enum { REQ_NONE = 0, REQ_PLAY, REQ_STOP, REQ_FADE };
@@ -741,12 +828,14 @@ static void render(s16 *out, int n)
 {
     int i, j, k;
     Song *s = &g_song;
-    float mix[SUB];
+    float mix[SUB], emix[SUB];
+
+    if (g_efc_req) { int e = g_efc_req - 1; g_efc_req = 0; efc_start(e); }
 
     for (i = 0; i < n; i += SUB) {
         float g0 = 1.0f, g1 = 1.0f;
 
-        for (j = 0; j < SUB; j++) mix[j] = 0.0f;
+        for (j = 0; j < SUB; j++) { mix[j] = 0.0f; emix[j] = 0.0f; }
 
         if (g_playing) {
             int alive_part = 0, alive_voice = 0;
@@ -774,8 +863,10 @@ static void render(s16 *out, int n)
             }
         }
 
+        efc_block(emix);                    /* effects are not part of the song fade */
+
         for (j = 0; j < SUB; j++) {
-            float m = mix[j] * (g0 + (g1 - g0) * ((float)j / (float)SUB)) * 0.22f;
+            float m = (mix[j] * (g0 + (g1 - g0) * ((float)j / (float)SUB)) + emix[j]) * 0.22f;
             int v;
             if (m > 1.0f) m = 1.0f;
             if (m < -1.0f) m = -1.0f;
@@ -860,4 +951,13 @@ void pmd_fade(void)
     if (!pmd_enabled()) return;
     g_cur_id = 0;
     post(REQ_FADE, NULL, 0, 0);
+}
+
+/* MUSIC(6,n): sound effect n (1..16 are defined in PM2EFC.EFC). Does nothing when the FM audio is not running. */
+void pmd_effect(int n)
+{
+    int tries;
+    if (!pmd_enabled() || !efc_load()) return;
+    for (tries = 0; tries < 200 && g_efc_req != 0; tries++) plat_sleep_us(2000);
+    g_efc_req = n + 1;
 }

@@ -11,10 +11,19 @@ PSP-only code inside shared files is under `#ifdef PSP` (defined by `psp/Makefil
 compiler defines `__PSP__`). SDL-only code is under `PM2_SDL` (defined by CMake); today that is the
 `SDL.h` include in `main.c`, which maps `main` to `SDL_main`.
 
+## What each target is for
+- generic (SDL2): the multiplatform target. Windows 10 first; Android and others later. It is also the easiest one to
+  playtest on a PC.
+- PSP: the specific, optimized target. It may use hardware that the generic one does not have (GU, sceSasCore, ...).
+- Game behaviour lives in `src/` and must be identical on both. Only what depends on speed or hardware (video output,
+  audio mixing, input, memory, timing source) may differ, behind `src/platform.h` or in `psp/` and `sdl/`.
+- The core is a native engine that runs the original scripts; it is not an emulator or a machine-code recompilation (see
+  `README.md`).
+
 ## Building
 `./build.sh [all|win|psp|clean]`
 
-- psp: needs the PSPDEV toolchain (`psp-config` on PATH). Output: `EBOOT.PBP` in the project root.
+- psp: needs the PSPDEV toolchain (`psp-config` on PATH) with sceSasCore support (`pspsascore.h`, `-lpspsascore`). Output: `EBOOT.PBP` in the project root.
 - win on Windows: install MSYS2, then in a MINGW64 shell
   `pacman -S --needed mingw-w64-x86_64-gcc mingw-w64-x86_64-cmake mingw-w64-x86_64-ninja mingw-w64-x86_64-SDL2`.
   `build.bat` starts that shell for you (set `MSYS2_ROOT` if MSYS2 is not in `C:\msys64`).

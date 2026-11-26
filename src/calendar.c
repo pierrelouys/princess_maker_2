@@ -12,6 +12,7 @@
 #include "calendar.h"
 #include "bb.h"
 #include "symtab.h"
+#include "pcalc.h"
 
 static const u8  MONTH_CNT[12]       = { 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31 };
 static const u16 STEP_SEASON[4]      = { 31 + 28, 31 + 28 + 31 + 30 + 31, 31 + 28 + 31 + 30 + 31 + 30 + 31 + 31,
@@ -205,7 +206,7 @@ void cal_update(void)
     g_b_year = P_BYEAR[1]; g_b_month = P_BMONTH[1]; g_b_day = P_BDAY[1];
     P_AGE[1] = (s16)yourage();
 
-    bb_note_unimplemented("PCALC_DAYS");              /* daily parameter step (KOSO6) */
+    pcalc_days();                                     /* daily parameter step (KOSO6, pcalc.c) */
 }
 
 void cal_next_month(int out[4])

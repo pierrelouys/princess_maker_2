@@ -13,11 +13,11 @@
 /* ------------------------------------------------------------------ strings */
 
 #define LIT_MAX 4096
-#define TMP_MAX 64
+#define BB_TMP_MAX 64
 
 static char *g_lit[LIT_MAX];
 static int   g_nlit;
-static char *g_tmp[TMP_MAX];
+static char *g_tmp[BB_TMP_MAX];
 static int   g_tmpn;
 
 static char *dup_n(const char *s, int n)
@@ -45,22 +45,31 @@ const char *bb_str(u16 h)
     if (h == 0) return "";
     if (h < 0x8000) return (h <= g_nlit) ? g_lit[h - 1] : "";
     h = (u16)(h - 0x8000);
-    return (h < TMP_MAX && g_tmp[h]) ? g_tmp[h] : "";
+    return (h < BB_TMP_MAX && g_tmp[h]) ? g_tmp[h] : "";
 }
 
 u16 bb_str_temp(const char *s)
 {
     int i = g_tmpn;
-    g_tmpn = (g_tmpn + 1) % TMP_MAX;
+    g_tmpn = (g_tmpn + 1) % BB_TMP_MAX;
     free(g_tmp[i]);
     g_tmp[i] = dup_n(s, (int)strlen(s));
     return (u16)(0x8000 + i);
 }
 
+/* a handle that stays valid for the whole run: item names and effects live as long as the game */
+u16 bb_str_perm(const char *s)
+{
+    u16 h;
+    if (!*s) return 0;
+    h = lit_add(s, (int)strlen(s));
+    return h ? h : bb_str_temp(s);      /* literal table full: fall back to the ring of temporaries */
+}
+
 void bb_str_clear(void)
 {
     int i;
-    for (i = 0; i < TMP_MAX; i++) { free(g_tmp[i]); g_tmp[i] = NULL; }
+    for (i = 0; i < BB_TMP_MAX; i++) { free(g_tmp[i]); g_tmp[i] = NULL; }
     g_tmpn = 0;
 }
 

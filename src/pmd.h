@@ -18,6 +18,7 @@ void pmd_shutdown(void);
 void pmd_play(int n);         /* PLAY(n): 1..31 song, 1001..1007 jingle; no-op if that track is already playing */
 void pmd_stop(void);          /* MUSIC(1) */
 void pmd_fade(void);          /* MUSIC(2): fade out, then stop */
+void pmd_effect(int n);       /* MUSIC(6,n): sound effect n of PM2EFC.EFC, mixed over the song */
 int  pmd_playing(void);       /* a track is sounding (a fade still counts) */
 int  pmd_enabled(void);       /* the audio thread is running */
 
