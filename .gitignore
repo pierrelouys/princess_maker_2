@@ -1,4 +1,5 @@
 /data/*
+/disasm/*
 build/
 *.o
 *.d
