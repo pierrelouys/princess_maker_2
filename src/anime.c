@@ -32,8 +32,6 @@
 
 enum { NTYPE = 3, BACK2_BANK = 6, ANIME_BANK = 0 };
 
-static u8 g_plane[2][GFX_H][GFX_W];
-
 static const int TBLXP[NTYPE] = { 4, 13, 13 },   TBLYP[NTYPE] = { 200, 64, 64 };
 static const int TBLXL[NTYPE] = { 40, 54, 54 },  TBLYL[NTYPE] = { 128, 180, 180 };
 static const int TBL_BSY1[NTYPE] = { 0, 0, 30 }, TBL_BSY2[NTYPE] = { 200, 0, 0 };
@@ -48,7 +46,7 @@ static int g_bx1, g_by1, g_bx2, g_by2;      /* picture bases */
 static int g_wbg = 5, g_wcrt = 5;
 static int g_loadbank = ANIME_BANK;         /* LOADPAT_BANKNUM */
 
-static u8 (*plane(void))[GFX_W] { return g_plane[g_type == 0 ? 0 : 1]; }
+static int plane(void) { return g_type == 0 ? GFX_PLANE_A : GFX_PLANE_B; }   /* surface id of the current plane */
 
 static void wait_since(u32 t0, int ticks)
 {
@@ -56,43 +54,21 @@ static void wait_since(u32 t0, int ticks)
     if (rest > 0) prims_wait_button(rest);
 }
 
-/* MOVEVR between byte-column rectangles; src/dst are planes or the screen */
-static void move(u8 (*src)[GFX_W], int sx, int sy, u8 (*dst)[GFX_W], int dx, int dy, int wb, int h)
+/* MOVEVR between byte-column rectangles; src/dst are planes or the screen (surface ids) */
+static void move(int src, int sx, int sy, int dst, int dx, int dy, int wb, int h)
 {
-    int y, w = wb * 8;
-    sx *= 8; dx *= 8;
-    if (w <= 0 || h <= 0 || sx < 0 || dx < 0 || sy < 0 || dy < 0) return;
-    if (sx + w > GFX_W) w = GFX_W - sx;
-    if (dx + w > GFX_W) w = GFX_W - dx;
-    if (sy + h > GFX_H) h = GFX_H - sy;
-    if (dy + h > GFX_H) h = GFX_H - dy;
-    if (w <= 0 || h <= 0) return;
-    if (src == dst && dy > sy) { for (y = h - 1; y >= 0; y--) memmove(&dst[dy + y][dx], &src[sy + y][sx], (size_t)w); }
-    else for (y = 0; y < h; y++) memmove(&dst[dy + y][dx], &src[sy + y][sx], (size_t)w);
-    if (dst == gfx_fb) gfx_dirty = 1;
+    gfx_copy(src, sx * 8, sy, dst, dx * 8, dy, wb * 8, h);
 }
 
 /* pattern put into the plane; clip = optional pixel rectangle (the PUTBG view) */
 static void put_plane(const Pat *p, int x, int y, int masked, const int *clip)
 {
-    u8 (*pl)[GFX_W] = plane();
-    int w, row, col;
+    int prev;
     if (!p || !p->pix) return;
-    w = p->wb * 8;
-    for (row = 0; row < p->h; row++) {
-        int dy = y + row;
-        const u8 *src = p->pix + (size_t)row * (size_t)w;
-        const u8 *msk = (masked && p->mask) ? p->mask + (size_t)row * (size_t)w : NULL;
-        if (dy < 0 || dy >= GFX_H) continue;
-        if (clip && (dy < clip[1] || dy > clip[3])) continue;
-        for (col = 0; col < w; col++) {
-            int dx = x + col;
-            if (dx < 0 || dx >= GFX_W) continue;
-            if (clip && (dx < clip[0] || dx > clip[2])) continue;
-            if (msk && msk[col]) continue;
-            pl[dy][dx] = src[col];
-        }
-    }
+    prev = gfx_set_target(plane());
+    if (clip) gfx_put_clip(p, x, y, masked, clip);
+    else gfx_put(p, x, y, masked);
+    gfx_set_target(prev);
 }
 
 static Bank *bank(int n) { return prims_bank(n); }
@@ -124,8 +100,8 @@ static void draw_frame(void)
     wingrp_frame_normal(g_frx, g_fry, small ? 42 : 56, small ? 144 : 196);
 }
 
-static void backsave(void) { move(gfx_fb, g_bkx, g_bky, plane(), g_bx2, g_by2, g_bkxl, g_bkyl); }
-static void backload(void) { move(plane(), g_bx2, g_by2, gfx_fb, g_bkx, g_bky, g_bkxl, g_bkyl); }
+static void backsave(void) { move(GFX_CUR, g_bkx, g_bky, plane(), g_bx2, g_by2, g_bkxl, g_bkyl); }
+static void backload(void) { move(plane(), g_bx2, g_by2, GFX_CUR, g_bkx, g_bky, g_bkxl, g_bkyl); }
 
 static void put_bg(void)
 {
@@ -143,7 +119,7 @@ static void put_bg(void)
 static void plane_to_crt(void)
 {
     u32 t0 = plat_ticks60();
-    move(plane(), g_bx1 + g_movx, g_by1 + g_movy, gfx_fb, g_ivx + g_movx, g_ivy + g_movy, g_movsx, g_movsy);
+    move(plane(), g_bx1 + g_movx, g_by1 + g_movy, GFX_CUR, g_ivx + g_movx, g_ivy + g_movy, g_movsx, g_movsy);
     wait_since(t0, g_wcrt);
 }
 
@@ -186,12 +162,10 @@ static void p_WWANIME(void)
         if (!b) break;
         bank_clear(b);
         memset(&pt, 0, sizeof pt);
-        pt.wb = g_bkxl; pt.h = g_bkyl; pt.xb = g_bx2; pt.y = g_by2;
-        pt.pix = (u8 *)calloc((size_t)pt.wb * 8 * (size_t)pt.h, 1);
-        if (!pt.pix) break;
-        { int y; u8 (*pl)[GFX_W] = plane();
-          for (y = 0; y < pt.h && g_by2 + y < GFX_H; y++)
-              memcpy(pt.pix + (size_t)y * (size_t)pt.wb * 8, &pl[g_by2 + y][g_bx2 * 8], (size_t)pt.wb * 8); }
+        { int prev = gfx_set_target(plane());
+          int r = gfx_get(&pt, g_bx2 * 8, g_by2, g_bkxl * 8, g_bkyl);      /* plane rectangle -> pattern (zeros outside) */
+          gfx_set_target(prev);
+          if (r != 0) break; }
         if (bank_add_pat(b, &pt)) pat_free(&pt);
         break; }
     case 9: {                                       /* put bank 6 record 0 back at the saved background position */
@@ -223,7 +197,11 @@ static const PrimEntry TABLE[] = {
 
 void anime_init(void)
 {
-    memset(g_plane, 0, sizeof g_plane);
+    { int prev = gfx_set_target(GFX_PLANE_A);
+      gfx_clear(0);
+      gfx_set_target(GFX_PLANE_B);
+      gfx_clear(0);
+      gfx_set_target(prev); }
     g_type = 0; g_loadbank = ANIME_BANK; g_wbg = g_wcrt = 5;
     open_no_frame();
     symtab_bind(TABLE);

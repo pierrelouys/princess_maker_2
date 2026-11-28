@@ -1,7 +1,7 @@
 /* dsksel.h - the data select window of the DSKTOOL child (save / load list): PARC(2,2..9).
  *
  * Ported from KOSO11/WIDDATSL.ASM (window, table, cursor, text positions), KOSO11/MAINLP.ASM (the function numbers) and
- * WID_FLAME_DSKTOOL / BASE_LDSV_FLM of KOSO4/WIDFREAM.ASM (the frame). Owner: Mr Teal (see docs/AGENTS.md).
+ * WID_FLAME_DSKTOOL / BASE_LDSV_FLM of KOSO4/WIDFREAM.ASM (the frame).
  * The pad replaces the mouse. Slots are numbered 1..10; the side menu items are 11 and up; -1 is cancel.
  */
 #ifndef PM2_DSKSEL_H

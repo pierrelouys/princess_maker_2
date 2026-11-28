@@ -122,22 +122,37 @@ static void put_file_screen(const char *name, int masked)
     bank_clear(&b);
 }
 
+/* The wall picture P00n has its own origin 0,0 in the file: it is put at PICMYROOMXX / PICMYROOMYY (46 columns, 34), as PIC(1) does,
+ * not at the stored origin (which lies outside the canvas). */
 static void put_room_pic_cv(Cv *c)
 {
     int pic = var_get("ROOM_PIC", 0);
     char nm[8];
+    Bank b;
+    const Pat *p;
     if (pic < 0 || pic >= PICMAX) return;
     snprintf(nm, sizeof(nm), "P%03d", pic + 1);
-    put_file(c, nm, 0);
+    memset(&b, 0, sizeof(b));
+    if (prims_load_pt1(&b, nm) == 0 && (p = bank_rec_pat(&b, 0)) != NULL && p->pix) {
+        Pat q = *p;
+        q.xb = ROOM_PIC_X; q.y = ROOM_PIC_Y;
+        cv_put(c, &q, 0);
+    }
+    bank_clear(&b);
 }
 
 static void put_room_pic_screen(void)
 {
     int pic = var_get("ROOM_PIC", 0);
     char nm[8];
+    Bank b;
+    const Pat *p;
     if (pic < 0 || pic >= PICMAX) return;
     snprintf(nm, sizeof(nm), "P%03d", pic + 1);
-    put_file_screen(nm, 0);
+    memset(&b, 0, sizeof(b));
+    if (prims_load_pt1(&b, nm) == 0 && (p = bank_rec_pat(&b, 0)) != NULL && p->pix)
+        gfx_put(p, ROOM_PIC_X * 8, ROOM_PIC_Y, 0);
+    bank_clear(&b);
 }
 
 /* ---------------------------------------------------------------- checks of WIDGIRL.ASM */

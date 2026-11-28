@@ -9,7 +9,7 @@ primitive they call (`PIC`, `PTM`, `TXOPEN`, `CLENDER`, ...) is re-implemented a
 **specification** of what each primitive does, not code to translate. All data is read straight from the original DOS files
 (`data/` next to the program: `*.LBX`, `LIBINDEX.DIR`, `PM2.EXE`).
 
-Order of work (details in `docs/AGENTS.md`, "Priorities"): first the silent calls inside the scripts that are already wired in,
+Order of work (details in `docs/WORKFLOW.md`, "Priorities"): first the silent calls inside the scripts that are already wired in,
 then wiring in the next script, then everything else. Progress is measured by what runs end to end, because the user compiles
 and playtests after every merge.
 
@@ -27,4 +27,4 @@ comments in the script). Results land in the project root, next to `data/`. Deta
 
 PSPLINK (PSP only): `./tools/psplink/run.sh` builds the PRX and EBOOT from the same objects and stages `PM2_PSP/`; see `tools/psplink/README.md`.
 
-Several agents work on this repo in parallel. Who owns what, and the rules for shared files: `docs/AGENTS.md`.
+Project scope, priorities and the rules for shared files: `docs/WORKFLOW.md`.

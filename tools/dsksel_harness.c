@@ -1,6 +1,6 @@
 /* dsksel_harness.c - host check of src/dsksel.c with the real gfx.c; frame and text are stubs. Writes a PPM of the window.
  * Build (from src/): printf '#include "common.h"\nu8 *fs_read_loose(const char *n, u32 *s){(void)n;(void)s;return 0;}\n' > stub.c
- *   gcc -I. -o harness ../tools/dsksel_harness.c stub.c dsksel.c gfx.c gaiji.c font_fallback.c pt1.c && ./harness out.ppm   (Mr Teal) */
+ *   gcc -I. -o harness ../tools/dsksel_harness.c stub.c dsksel.c gfx.c gaiji.c font_fallback.c pt1.c && ./harness out.ppm   */
 #include "dsksel.h"
 #include "gfx.h"
 #include "platform.h"

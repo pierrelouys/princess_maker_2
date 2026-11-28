@@ -18,6 +18,9 @@ typedef uint16_t u16;
 typedef int16_t  s16;
 typedef int32_t  s32;
 typedef uint32_t u32;
+#ifndef PSP
+typedef uint64_t u64;               /* the PSP SDK's psptypes.h already has u64 */
+#endif
 
 #define GFX_W 640
 #define GFX_H 400

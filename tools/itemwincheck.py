@@ -1,4 +1,4 @@
-"""Python mirror of the layout / paging / selection logic of src/itemwin.c (KOSO4/WIDMULT.ASM). Owner: Mr Brown."""
+"""Python mirror of the layout / paging / selection logic of src/itemwin.c (KOSO4/WIDMULT.ASM)."""
 AREA_MAX = [12, 16, 16, 10, 1]
 LOC1_X = [2, 21, 40, 59, 2, 21, 40, 59, 59, 59, 59, 59, 40, 40, 40, 40]
 LOC1_Y = [270, 270, 270, 270, 332, 332, 332, 332, 208, 146, 84, 22, 208, 146, 84, 22]

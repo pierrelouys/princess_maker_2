@@ -1,4 +1,4 @@
-/* txfeed.h - text feed timer: how long the text windows wait after each character (owned by Mr Pink).
+/* txfeed.h - text feed timer: how long the text windows wait after each character.
  *
  * Follows KOSO4/TALKER.ASM (CHARPUT, TKTWAIT, TKTWTIME, TKTCOUNT), KOSO4/WIDTEXT.ASM (WID_TEXT_PAC, WID_TEXT_TIMER) and the
  * TXF wrappers of KOSO/BBCTOOL3.ASM. Ticks are 1/60 s: the English build is DOS/V and KOSO2/VPCTIMER.ASM runs its V-SYNC

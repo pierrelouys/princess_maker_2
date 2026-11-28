@@ -2,7 +2,7 @@
  *
  * Ported from KOSO4/WIDMUSYA.ASM (wrapper) and KOSO7/MUSYAE.ASM + VIEWMAP.ASM (the MUSYAE.COM map engine).
  * Stage 1: state, loading, palettes and the map view. Walking, effects, camp and map edits are not ported yet
- * (see the header of musya.c). Owner: Mr Violet (docs/AGENTS.md).
+ * (see the header of musya.c).
  */
 #ifndef PM2_MUSYA_H
 #define PM2_MUSYA_H

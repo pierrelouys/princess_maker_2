@@ -35,6 +35,7 @@
 #include "bb.h"
 #include "fs.h"
 #include "game.h"
+#include "gfx.h"
 #include "symtab.h"
 #include "prims.h"
 #include "log.h"
@@ -169,9 +170,30 @@ static void p_XDBG(void)
 {
     switch ((u8)R_AX) {
     case 5: R_AX = 0; break;                   /* demo mode is not ported: always "normal" */
+    case 1: case 2: case 9: break;             /* debug-only functions of the developer build (memory / debug screen), nothing to do here */
     default: break;
     }
 }
+
+/* GG_LINE(x1,y1,x2,y2,col) = GG_LINE (BBCTOOL3.ASM) -> XLINE: a line in colour col (SI) on the current drawing surface. */
+static void p_GG_LINE(void)
+{
+    int x1 = (s16)R_AX, y1 = (s16)R_BX, x2 = (s16)R_CX, y2 = (s16)R_DX, c = (s16)R_SI & 15;
+    int dx = x2 > x1 ? x2 - x1 : x1 - x2, dy = y2 > y1 ? y1 - y2 : y2 - y1;
+    int sx = x1 < x2 ? 1 : -1, sy = y1 < y2 ? 1 : -1, err = dx + dy, e2;
+    if (y1 == y2) { gfx_hline(x1 < x2 ? x1 : x2, x1 < x2 ? x2 : x1, y1, c); return; }
+    for (;;) {
+        gfx_box(x1, y1, x1, y1, c);
+        if (x1 == x2 && y1 == y2) break;
+        e2 = 2 * err;
+        if (e2 >= dy) { err += dy; x1 += sx; }
+        if (e2 <= dx) { err += dx; y1 += sy; }
+    }
+}
+
+/* P98F(function): PC-9801 only (the source returns at once unless MFLAG_MY is MFLAG_PC98): vram copy, bank change, analog
+ * switch. Nothing to do on the English DOS/V build. */
+static void p_P98F(void) { }
 
 /* ------------------------------------------------------------------ percentages and the second timer */
 
@@ -191,6 +213,13 @@ static void p_P100PAR(void)
 static u32 g_t2_end;
 
 static void p_TIMER2(void) { g_t2_end = plat_ticks60() + (u32)(u16)R_AX; }
+
+/* WAIT2: loop on TMVCK3 until the second timer (TIMER2) has run out. */
+static void p_WAIT2(void)
+{
+    int rem = (int)(g_t2_end - plat_ticks60());
+    if (rem > 0) prims_wait_ticks(rem);
+}
 
 static void p_TMCHK2(void)
 {
@@ -218,6 +247,9 @@ static const PrimEntry TABLE[] = {
     { "TXTSZ",      p_TXTSZ },
     { "FREE",       p_FREE },
     { "XDBG",       p_XDBG },
+    { "GG_LINE",    p_GG_LINE },
+    { "P98F",       p_P98F },
+    { "WAIT2",      p_WAIT2 },
     { "PRV",        p_PRV },
     { "LLF",        p_LLF },
     { "P100PAR",    p_P100PAR },

@@ -15,7 +15,8 @@
  *    the side menu), CIRCLE chooses, CROSS cancels (the right mouse button). The mouse picks the row under the pointer; with no
  *    pointer the cursor starts on slot 1 at open and keeps its place between calls, as the pointer would.
  *  - The cursor and the window areas are saved with gfx_get() and put back with gfx_put() instead of pattern banks 0 and 1.
- *  - The corner ornaments (KAZA_PT_NUM 12, PT_FRM_KAZARI) are not drawn; the frame is the gold frame of wingrp.c.
+ *  - The corner ornaments (KAZA_PT_NUM 12) come from wingrp_kazari(); put on both the list window and the side menu (the original
+ *    frame routine for each is not checked). Unverified.
  *  - The text is the 8x16 stand-in font; a double-byte character in a name draws as blanks (text_or in wingrp.c).
  *  - The name is cut at 20 bytes (CUT_NAME_LEN); the original joins "first" "・" "family" before the cut, the port takes the
  *    joined text that its own FFDISK(3) hands over.
@@ -108,12 +109,9 @@ static void vline(int x, int y1, int y2, int col) { gfx_box(x, y1, x, y2, col); 
 /* TXBOX / BOXMCH: checker of colours 4 and 0 over x columns [xc, xc + len), 16 pixels high */
 static void txbox(int xc, int y, int len)
 {
-    int x, yy, xa = xc * 8, xb = (xc + len) * 8 - 1;
+    int xa = xc * 8, xb = (xc + len) * 8 - 1;
     if (len <= 0) return;
-    if (xb >= GFX_W) xb = GFX_W - 1;
-    for (yy = y; yy < y + 16 && yy < GFX_H; yy++)
-        for (x = xa; x <= xb; x++) gfx_fb[yy][x] = (u8)(((x + yy) & 1) ? 0 : 4);
-    gfx_dirty = 1;
+    gfx_checker(xa, y, xb, y + 15, 0, 4);
 }
 
 static void put_text(int x, int y, const char *s) { if (s && *s) wingrp_text_or_col(x, y, s, CHR_COLOR); }
@@ -224,6 +222,8 @@ void dsksel_open(void)
     gfx_get(&g_back_side, SD_X * 8, SD_Y, SD_XL * 8, sh);
     wingrp_frame_gold(WIN_X, WIN_Y, WIN_XL, WIN_YL);
     wingrp_frame_gold(SD_X, SD_Y, SD_XL, side_h());
+    wingrp_kazari(12, WIN_X, WIN_Y, WIN_XL, WIN_YL, 15);        /* BASE_LDSV_FLM: KAZA_PT_NUM 12 */
+    wingrp_kazari(12, SD_X, SD_Y, SD_XL, side_h(), 15);
     table_lines();
     side_lines_draw();
     g_cur = 1; g_last_slot = 1;

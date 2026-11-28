@@ -1,7 +1,7 @@
 /* mmd.h - KAJA "MMD" MIDI sequence player (the General Midi set: G1..G31.MMD in MG.LBX, B1G..B7G.MMD in MB.LBX).
  *
  * Platform independent: it only turns the .MMD data into MIDI-style calls (note on/off, program, controller,
- * pitch bend). The sound comes from whatever implements MmdOut; on the PSP that is the sceSasCore backend (sasb.c).
+ * pitch bend). The sound comes from whatever implements MmdOut; on the PSP that is the sceSasCore backend (sas.c).
  * The format was read out of MMD.COM ("mmd player ver.2.0"), details at the top of mmd.c.
  */
 #ifndef PM2_MMD_H

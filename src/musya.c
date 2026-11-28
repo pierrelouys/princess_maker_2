@@ -19,12 +19,8 @@
  * bank 5; pattern chips 0..47, their masks at +6144), bits 11..14 effect chip (bank 5 chip 96 + n, mask +2048), bit 15 =
  * the mask chip draws over the character.
  *
- * NOT DONE YET (each answers with a note in the log and does the least harmful thing; docs/wip-status.md lists them):
- *  walking (WWMUSYA 3: MAP_MOVE and the direction pad window), effects (4), camp (14), the in-map select
- *  (15), the map edits (19: chest open / close, spring, stairs) and guardian star chips (20; the flags are kept), the
- *  day <-> night palette cross fade (18 / 3 with 3 and 4: the end palette is set at once), the west map palette
- *  interrupt (PLTINT_P10), the camp bank CIPC05.BNK, the 10 step "event 50" pick-up, grand level / marsh depth.
- * Walking (3) is ported (see below, Mr Indigo); RPGRUN is still not in WIRED (comma LOAD lists, effects 4, shift 13).
+ * Everything of WWMUSYA 1..24 is ported now (camp 14, marsh depth, the west map palette pulse and the camp walk mode were the last).
+ * Walking (3) is ported (see below); the effects (4: all 15 variants, see map_efc), the map shift (13) and the map edits (19, see map_editer) are ported.
  *
  * Not verified in the game: nothing here was run on the target. See tools/musya_harness.c for a host render.
  */
@@ -139,6 +135,8 @@ static void load_banks(void)
     }
 }
 
+static void map_editer(void);
+
 /* MAP_MAP_RELOAD: the chip map; MAP_RELOAD: the attributes */
 static void load_map(void)
 {
@@ -159,6 +157,7 @@ static void load_map(void)
         for (i = 0; i < want && 2 * i + 1 < n; i++) M.map[i] = (u16)(d[2 * i] | (d[2 * i + 1] << 8));
         free(d);
     } else plog("musya: %s not found", nm);
+    map_editer();                                                /* MAP_EDITER after the load */
 }
 
 /* MAP_SETING + ALL_LOAD + MAP_PARA_SET */
@@ -219,13 +218,18 @@ static void buf_char(u8 *buf, unsigned ax)                       /* BUFF_SET_CHA
 static void put_buf(const u8 *buf, int px, int py)               /* PUT_BUFFER: planar to the 8 bit screen */
 {
     int y, x, p;
+    u8 pix[16 * 16];
+    Pat pt;
     for (y = 0; y < 16; y++) {
         for (x = 0; x < 16; x++) {
             int c = 0, bit = 7 - (x & 7), by = y * 2 + (x >> 3);
             for (p = 0; p < 4; p++) c |= ((buf[p * 32 + by] >> bit) & 1) << p;
-            gfx_fb[py + y][px + x] = (u8)c;
+            pix[y * 16 + x] = (u8)c;
         }
     }
+    memset(&pt, 0, sizeof pt);
+    pt.wb = 2; pt.h = 16; pt.pix = pix;
+    gfx_put(&pt, px, py, 0);
 }
 
 /* VIEW_D_ALL. Like the original it only draws the chips that differ from the ones on the screen (NOW_VIEW_TBL);
@@ -340,10 +344,51 @@ static void view_redraw(int mode)
 
 /* ---------------------------------------------------------------- palette */
 
+static int g_night;
 static void palette(int night)
 {
     if (!type_ok(M.type)) return;
+    g_night = night;
     game_palet_set(night ? T_PAL_NIGHT[M.type - 1] : T_PAL_DAY[M.type - 1]);
+}
+
+/* ---------------------------------------------------------------- west map palette pulse (PLTINT_P10) */
+
+/* PLTINT_P10_ON / _OFF and the colour 11 part of INTPLT (KOSO2/PLTEFC.ASM): on the West map colour 11 (hue 23, contrast 100)
+ * has its brightness stepped by 1 every V-sync, reversing after 40 steps, and the colour is rewritten every second step:
+ * a triangle wave 100 -> 60 -> 100 with a period of 80 ticks. OFF restores 23/100/100 by day, 240/100/7 by night.
+ * The interrupt is a time-driven step here: pulse_tick() runs the missed ticks, and is called from the loops that wait. */
+static int g_pulse_on, g_pulse_bri = 100, g_pulse_step = -1, g_pulse_cnt;
+static u32 g_pulse_t;
+
+static void pulse_tick(void)
+{
+    u32 now = plat_ticks60();
+    int n = (int)(now - g_pulse_t);
+    if (!g_pulse_on) { g_pulse_t = now; return; }
+    if (n > 80) n = 80;
+    g_pulse_t = now;
+    while (n-- > 0) {
+        g_pulse_bri += g_pulse_step;
+        if (++g_pulse_cnt >= 40) { g_pulse_cnt = 0; g_pulse_step = -g_pulse_step; }
+        if (!(g_pulse_cnt & 1)) { gfx_palette_entry(11, 23, 100, g_pulse_bri); gfx_dirty = 1; }
+    }
+}
+
+static void pulse_on(void)                                       /* MAP_PALET_EFC: West only */
+{
+    if (M.type != 2) return;
+    if (!g_pulse_on) g_pulse_t = plat_ticks60();
+    g_pulse_on = 1;
+}
+
+static void pulse_off(void)                                      /* MAP_PALET_EFC_OFF */
+{
+    if (M.type != 2) return;
+    g_pulse_on = 0;
+    if (g_night) gfx_palette_entry(11, 240, 100, 7);
+    else gfx_palette_entry(11, 23, 100, 100);
+    gfx_dirty = 1;
 }
 
 /* ---------------------------------------------------------------- WWMUSYA */
@@ -354,14 +399,14 @@ static void palette(int night)
 /* MUSYAE.COM function 2 (MAP_MOVE) with its helpers, driven by the wrapper MUSYA_WALK of WIDMUSYA.ASM.
  * Deviations: the direction comes from the pad (d-pad = the 8 arrows of the mouse window WIDDIRSL, TRIANGLE = the camp
  * button) and the arrow window is not drawn; the page flip of the PC98 (VRAM98CHG) does not exist on the DOS/V build the
- * port follows, so VRAM98FLAG stays 0 and the time out / event 50 checks run on every pass, as there. Not ported yet:
- * GRAND_LEVEL_AJAST (the girl sinks in a marsh: grand level and the one chip shift stay 0), the camp walk mode, and the
- * palette interrupt of the west map (modes 6 and 7). */
+ * port follows, so VRAM98FLAG stays 0 and the time out / event 50 checks run on every pass, as there.
+ * Marsh depth, camp walk mode and the west map palette pulse are below. */
 enum {
     GIRL_MIN_X = 4, GIRL_MIN_Y = 4, GIRL_MAX_X = 20, GIRL_MAX_Y = 16,
     GIRL_MIN2_X = 0, GIRL_MIN2_Y = 0, GIRL_MAX2_X = 26, GIRL_MAX2_Y = 21,
     GIRL_HIGHT = 3, DIR_AJAST_LENG = 12,
-    TIME_MAP_MOVE = 7, TIME_MAP_SHIFT = 7, TIME_EVENING = 60 * 2, TIME_MORNING = 60 * 2
+    TIME_MAP_MOVE = 7, TIME_MAP_SHIFT = 7, TIME_EVENING = 60 * 2, TIME_MORNING = 60 * 2,
+    TIME_PALET_OL = 20 * 5                                       /* STPDEV 20 steps * INT_V_INTERVAL 5 (PLTEFC.ASM) */
 };
 
 typedef struct {
@@ -375,6 +420,55 @@ typedef struct {
     u32 t8_end;                        /* timer 8: the step timer */
 } Walk;
 static Walk W;
+
+/* ---------------------------------------------------------------- marsh depth (GRAND_LEVEL_AJAST) */
+
+/* CHECK_EFECT (VIEWMAP.ASM): does this chip word belong to the water / marsh / snow chips that the girl sinks into?
+ * 1 East, 3 South, 5 North 2 have a table; West, North 1 and North 3 have none. Source quirk kept: CHECK_SOUTH_EF compares the
+ * masked high bits (a multiple of 0x400) with 6, 0x11, 0x16, 0x21, 0x26, so every chip with a mask lands in the second stage
+ * anyway; the port goes straight there. Camp mode on North 2 turns the girl to face back (CHECK_NORTH_EF_EF). */
+static int check_effect(unsigned w)
+{
+    unsigned bank = w & 0x380u, c = w & 0x7Fu, hi = w & 0xFC00u;
+    switch (M.type) {
+    case 1:
+        if (bank != 0x180u) return 0;
+        return c == 0x00 || c == 0x01 || c == 0x10 || c == 0x11 || c == 0x40 || c == 0x41 || c == 0x50 || c == 0x51;
+    case 3:
+        if (bank == 0x100u) return c == 0x78 || c == 0x7D;
+        if (bank != 0x300u) return 0;
+        return c < 0x04 || (c >= 0x10 && c < 0x14) || (c >= 0x1E && c < 0x20) || (c >= 0x40 && c < 0x44) ||
+               (c >= 0x50 && c < 0x54) || (c >= 0x5E && c < 0x60);
+    case 5: {                                                    /* CHECK_NORTH_EF */
+        int ef;
+        if (hi >= 0x2000u && hi < 0x4000u) ef = 1;
+        else if (hi >= 0x6000u && hi < 0x8000u) ef = 1;
+        else if (bank == 0x180u) ef = c >= 0x70 && c < 0x75;
+        else if (bank == 0x080u) ef = c == 0x6D || (c >= 0x12 && c < 0x1E);
+        else ef = 0;
+        if (ef && M.walk_mode == 1) { M.girl_dir = 1; return 0; }   /* camp on North 2: face back, no effect */
+        return ef;
+    }
+    default: return 0;
+    }
+}
+
+/* GRAND_LEVEL_AJAST: the girl standing in a marsh / snow field is drawn one chip lower (grand level -1); walking sideways into
+ * or out of it moves her girl_y by one with it. Called from VIEW_DRAW except on North 2. */
+static void grand_level_adjust(void)
+{
+    int idx = (M.girl_y + GIRL_HIGHT - 2 + W.grand_level) * VIEW_W + M.girl_x;
+    int both;
+    if (M.type == 5 || idx < 0 || idx + 1 >= VIEW_W * VIEW_H) return;
+    both = check_effect(g_view[idx][0]) && check_effect(g_view[idx + 1][0]);
+    if (W.dir_x != 0 && (M.girl_dir == 2 || M.girl_dir == 3)) {
+        if (!both) { if (W.grand_level != 0)  { W.grand_level = 0;  M.girl_y--; } }
+        else       { if (W.grand_level != -1) { W.grand_level = -1; M.girl_y++; } }
+    } else {
+        W.grand_level = both ? -1 : 0;
+    }
+}
+
 
 /* the process timer counts 60 Hz ticks down to 0 (VPCTMVST5 / VPCTMVCK5) */
 static int  t_left(u32 end)  { s32 d = (s32)(end - plat_ticks60()); return d > 0 ? d : 0; }
@@ -489,11 +583,12 @@ static void walk_draw(void)
         else if (W.dir_x < 0) M.girl_dir = 2;
         else if (W.dir_x > 0) M.girl_dir = 3;
     }
+    put_view_get();                                              /* VIEW_DRAW: PUT_VIEW_GET first, GRAND_LEVEL_AJAST needs the table */
+    grand_level_adjust();
     if (M.loc_x + M.girl_x != W.old_loc_x + W.old_girl_x || M.loc_y + M.girl_y != W.old_loc_y + W.old_girl_y) {
         M.girl_anm++;                                            /* ANIME_COUNT_REPEAT */
         if (M.girl_anm >= 2) M.girl_anm = 0;
     }
-    put_view_get();
     put_girl_anime();
     put_view_anime();
     view_draw_all();
@@ -516,6 +611,7 @@ static void fade_step(void)
 {
     u8 mix[16][3];
     int i, k, el;
+    pulse_tick();
     if (!g_fade_on) return;
     el = (int)(plat_ticks60() - g_fade_t0);
     if (el >= g_fade_len) { gfx_palette_set(g_pal_b); g_fade_on = 0; gfx_dirty = 1; return; }
@@ -624,17 +720,497 @@ static void map_shift(int mx, int my, int gx, int gy, int cnt)
     }
 }
 
+/* ---------------------------------------------------------------- map edits (WWMUSYA 19) */
+
+/* MAP_EDITION / MAP_EDITER (VIEWMAP.ASM). The edit flags (M.edit = TBL_EDIT_FUNC) survive map reloads, and MAP_EDITER runs
+ * after every map load (MAP_MAP_RELOAD), so a reload (WWMUSYA 10 / 21) keeps the opened chests, the dried up west spring,
+ * the guardian star and the removed stairs. Map words are written at (x, y) of the loaded map; the edits only act on the
+ * map type they belong to. Function numbers (BX): 1 west spring dried up, 2 north guardian star appears, 3 stairs to the
+ * guardian star vanish, 4 stairs to the war god vanish, 5..9 chest 1..5 open, 10..14 chest "close" 1..5. As in the source,
+ * 10..14 set the flag of chest (n - 5) like 5..9 do (the original has this "close" = flag 1; the scripts follow it with
+ * WWMUSYA(21)): it is not "fixed" here. */
+static const int TREA_E_X[3] = { 110, 73, 70 },       TREA_E_Y[3] = { 53, 19, 19 };
+static const int TREA_W_X[4] = { 97, 77, 75, 146 },    TREA_W_Y[4] = { 19, 27, 77, 54 };
+static const int TREA_S_X[3] = { 9, 107, 134 },        TREA_S_Y[3] = { 45, 92, 134 };
+static const int TREA_N_X[3] = { 32, 86, 111 },        TREA_N_Y[3] = { 70, 27, 31 };
+static const u8  CHIP_SRT[10] = { 0x44, 0x07, 0x40, 0x0B, 0x42, 0x05, 0x09, 0x03, 0x0D, 0x46 };      /* CHIP_SRT_TBL */
+
+static void mput(int idx, unsigned v)                            /* STOSW into the map buffer (word index) */
+{
+    if (M.map && idx >= 0 && idx < M.size_x * M.size_y) M.map[idx] = (u16)v;
+}
+static void aput(int idx, int n)                                 /* STOSW 0 into the attribute buffer: n bytes cleared */
+{
+    int i;
+    for (i = 0; i < n; i++) if (M.attr && idx + i >= 0 && idx + i < M.size_x * M.size_y) M.attr[idx + i] = 0;
+}
+
+static void edit_west_spring(void)                               /* MAP_EDIT_WEST_SPRING */
+{
+    int i = 2 * 200 + 10, k;
+    for (k = 0; k < 2; k++) mput(i++, 0x180 + 0x75 + k);
+    for (k = 0; k < 2; k++) mput(i++, 0x180 + 0x79 + k);
+    i += 193;                                                    /* 200 * 2 - (10 * 2 + 8) + 7 * 2 bytes */
+    for (k = 0; k < 3; k++) mput(i++, 0x180 + 0x20 + k);
+    mput(i++, 0x180 + 0x27); mput(i++, 0x180 + 0x29); mput(i++, 0x180 + 0x27); mput(i++, 0x180 + 0x29);
+    for (k = 0; k < 4; k++) mput(i++, 0x180 + 0x60 + k);
+    i += 189;                                                    /* 200 * 2 - (7 * 2 + 22) + 7 * 2 bytes */
+    for (k = 0; k < 3; k++) mput(i++, 0x180 + 0x30 + k);
+    mput(i++, 0x180 + 0x37);
+    for (k = 0; k < 3; k++) mput(i++, 0x180 + 0x2A);
+    for (k = 0; k < 4; k++) mput(i++, 0x180 + 0x70 + k);
+}
+
+static void edit_star(void)                                      /* MAP_EDIT_STAR: the guardian star, 2 x 4 chips */
+{
+    int i = 18 * 40 + 17, r, s = (M.syugo >= 0 && M.syugo < 10) ? M.syugo : 0;
+    unsigned w = 0x100u | CHIP_SRT[s];
+    for (r = 0; r < 4; r++) {
+        mput(i, w + 16 * r); mput(i + 1, w + 16 * r + 1);
+        i += 40;
+    }
+}
+
+static void edit_s_step(void)                                    /* MAP_EDIT_S_STEP */
+{
+    int r;
+    for (r = 0; r < 10; r++) { mput((54 + r) * 40 + 17, 1); mput((54 + r) * 40 + 18, 1); aput((54 + r) * 40 + 17, 2); }
+}
+
+static void edit_b_step(void)                                    /* MAP_EDIT_B_STEP */
+{
+    static const u8 top[7] = { 0x56, 0x66, 0x76, 0x06 + 0x80, 0x16 + 0x80, 0x26 + 0x80, 0x36 + 0x80 };
+    int r;
+    aput((69 + 6) * 40 + 16, 2);
+    for (r = 0; r < 7; r++) { mput((69 + r) * 40 + 16, top[r]); mput((69 + r) * 40 + 17, top[r] + 1u); }
+    for (r = 0; r < 10; r++) { mput((75 + r) * 40 + 16, 1); mput((75 + r) * 40 + 17, 1); aput((75 + r) * 40 + 16, 2); }
+}
+
+static void edit_chest(int n, int open)                          /* MAP_EDIT_TREA_ALL: 宝箱OPEN / CLOSE of chest n (0..4) */
+{
+    int x, y, w, si;
+    switch (M.type) {
+    case 1:
+        if (n >= 3) return;
+        x = TREA_E_X[n]; y = TREA_E_Y[n]; w = 200; si = open ? 0x300 + 0x79 : 0x300 + 0x77;
+        break;
+    case 2:
+        if (n >= 4) return;
+        x = TREA_W_X[n]; y = TREA_W_Y[n]; w = 200; si = open ? 0x5C : 0x4C;
+        break;
+    case 3: {                                                    /* the south map keeps the chip and sets the mask chip */
+        int i;
+        if (n >= 3) return;
+        i = TREA_S_Y[n] * 160 + TREA_S_X[n];
+        if (M.map && i >= 0 && i + 1 < M.size_x * M.size_y) {
+            M.map[i]     = (u16)((M.map[i]     & 0x03FFu) | (open ? 0xE400u : 0xDC00u));
+            M.map[i + 1] = (u16)((M.map[i + 1] & 0x03FFu) | (open ? 0xE800u : 0xE000u));
+        }
+        return; }
+    case 5:
+        if (n >= 3) return;
+        x = TREA_N_X[n]; y = TREA_N_Y[n]; w = 160; si = open ? 0x100 + 0x1E : 0x100 + 0x0E;
+        break;
+    default: return;
+    }
+    mput(y * w + x, (unsigned)si);
+    mput(y * w + x + 1, (unsigned)si + 1u);
+}
+
+static void map_editer(void)                                     /* MAP_EDITER */
+{
+    int k;
+    if (!M.map) return;
+    if (M.edit[1] && M.type == 2) edit_west_spring();
+    if (M.edit[2] && M.type == 6) edit_star();
+    if (M.edit[3] && M.type == 6) edit_s_step();
+    if (M.edit[4] && M.type == 6) edit_b_step();
+    for (k = 5; k < 10; k++) edit_chest(k - 5, M.edit[k] == 1);
+}
+
+static void map_edition(int f)                                   /* MAP_EDITION */
+{
+    if (f >= 10 && f <= 14) M.edit[f - 5] = 1;
+    else if ((unsigned)f < (unsigned)NEDIT) M.edit[f] = 1;
+    else return;
+    map_editer();
+}
+
+/* ---------------------------------------------------------------- effects (WWMUSYA 4) */
+
+/* MUSYA_EFC -> MAP_EFC_SET (VIEWMAP.ASM). BX: 1 to hole, 2 from hole, 3 to marsh, 4 from marsh, 5 / 6 camp (empty RETs in the
+ * original), 7 falls, 8 up, 9 down, 10 from up, 11 from down, 12 fall (snow), 13 left, 14 right, 15 flee from the war god.
+ * The girl is drawn from GIRL_AN_TBL (6 words = 2 x 3 chips, the second word of each cell of the view, no priority or
+ * attribute pass: VIEW_EFC_DRAW), or as background chips (VIEW_EFC_BG_DRAW). GIRL_AN01_TBL / GIRL_AN02_TBL are the two
+ * frames of the up / down / left / right / fall effects. Not ported: the 98 page flip (VRAM98*, nothing on the DOS/V build)
+ * and GRAND_LEVEL (the original sets it to 0 in 2 and to -1 in 4, then GRAND_LEVEL_AJAST in VIEW_DRAW keeps it up to date;
+ * that routine is not ported, so the value is left alone, see walk_call). */
+enum { TIME_ANIME1 = 7, TIME_ANIME2 = 7, TIME_ANIME3 = 4, TIME_FALLS_ANM = 7 };
+
+static u16 g_an[6], g_an1[6], g_an2[6];      /* GIRL_AN_TBL, GIRL_AN01_TBL, GIRL_AN02_TBL */
+static int g_an_sw;                          /* GIRL_AN_SW */
+static u32 g_tm_end;                         /* TIMER_SET / TIMER_WAIT */
+
+static void tm_set(int n) { g_tm_end = plat_ticks60() + (u32)n; }
+static void tm_wait(void) { while ((s32)(plat_ticks60() - g_tm_end) < 0) plat_frame(); }
+
+static u16 gw(int idx) { return (u16)(idx * 2 | (BANK_GIRL << 8)); }                /* GIRL_TBL[idx] */
+static void an_girl(u16 *t, u16 w) { t[0] = w; t[1] = (u16)(w + 1); t[2] = (u16)(w + 16); t[3] = (u16)(w + 17); t[4] = (u16)(w + 32); t[5] = (u16)(w + 33); }
+static void an_zero(u16 *t) { memset(t, 0, 6 * sizeof t[0]); }
+static void an_down(void)                    /* every row one row down, the top row empty */
+{
+    g_an[5] = g_an[3]; g_an[4] = g_an[2]; g_an[3] = g_an[1]; g_an[2] = g_an[0]; g_an[1] = g_an[0] = 0;
+}
+static void an_load(const u16 *t) { memcpy(g_an, t, 6 * sizeof g_an[0]); }
+
+/* PUT_GIRL_EFC_AN (bg = 0: second word of the cells) / PUT_GIRL_EFC_BG (bg = 1: background word, only where the table is not 0) */
+static void put_girl_efc(int bg)
+{
+    int r, c, i = 0;
+    for (r = 0; r < 3; r++) {
+        for (c = 0; c < 2; c++, i++) {
+            int x = M.girl_x + c, y = M.girl_y + r;
+            if (x < 0 || y < 0 || x >= VIEW_W || y >= VIEW_H) continue;
+            if (bg) { if (g_an[i]) g_view[cell(x, y)][0] = g_an[i]; }
+            else g_view[cell(x, y)][1] = g_an[i];
+        }
+    }
+}
+
+static void efc_draw(int bg)                 /* VIEW_EFC_DRAW / VIEW_EFC_BG_DRAW */
+{
+    put_view_get();
+    put_girl_efc(bg);
+    put_view_anime();
+    view_draw_all();
+}
+
+static void view_bg_draw(void)               /* VIEW_DRAW_BG */
+{
+    put_view_get();
+    put_view_anime();
+    view_draw_all();
+}
+
+static void girl_draw(void)                  /* GIRL_DRAW */
+{
+    if ((unsigned)M.girl_dir >= 4u) M.girl_dir = 0;
+    an_girl(g_an, gw(M.girl_dir * 2 + M.girl_anm));
+    efc_draw(0);
+}
+
+static void girl_spin(void)                  /* GIRL_SPIN */
+{
+    int keep = M.girl_dir, cx;
+    M.girl_anm = 1;
+    for (cx = 4 * 5; cx > 0; cx--) {
+        tm_set(cx >= 8 ? 2 : cx >= 4 ? 4 : 6);
+        M.girl_dir++;
+        girl_draw();
+        tm_wait();
+    }
+    M.girl_dir = keep;
+}
+
+static void anm_tblchg(void)                 /* ANM_TBLCHG */
+{
+    if (g_an_sw == 1) { g_an_sw = 0; an_load(g_an2); }
+    else { g_an_sw = 1; an_load(g_an1); }
+}
+
+/* SHIFT_MAPMOV: put 0 = VIEW_DRAW, 2 = the two frames through VIEW_EFC_DRAW; locchk_off 1 = no DIR_AJAST / MAP_LOC_CHECK */
+static void shift_mapmov(int dx, int dy, int cnt, int put, int locchk_off)
+{
+    g_an_sw = 0;
+    if (dx) W.last_dx = dx;
+    if (dy) W.last_dy = dy;
+    while (cnt-- > 0) {
+        tm_set(TIME_FALLS_ANM);                                  /* SFT_TIME_MAPS */
+        W.dir_x = dx; W.dir_y = dy;
+        if (!locchk_off) dir_ajast();
+        loc_ajast();
+        if (!locchk_off) loc_check();
+        if (put == 2) { anm_tblchg(); efc_draw(0); }
+        else walk_draw();
+        loc_save();
+        tm_wait();
+    }
+}
+
+/* 1 to hole */
+static void efc_to_hole(void)
+{
+    int i;
+    an_girl(g_an, gw(M.girl_dir * 2 + M.girl_anm));
+    for (i = 0; i < 4; i++) {
+        tm_set(TIME_ANIME1);
+        efc_draw(0);
+        an_down();
+        tm_wait();
+    }
+}
+
+/* 2 from hole */
+static void efc_from_hole(void)
+{
+    int i, bx, bxs = M.girl_dir == 2 ? -1 : 1;
+    bx = gw(M.girl_dir * 2 + M.girl_anm);
+    an_zero(g_an);
+    for (i = 0; i < 4; i++) {
+        tm_set(TIME_ANIME3);
+        efc_draw(0);
+        tm_wait();
+        if (g_an[0] == 0) {
+            g_an[0] = g_an[2]; g_an[1] = g_an[3]; g_an[2] = g_an[4]; g_an[3] = g_an[5];
+            g_an[4] = (u16)bx; bx++; g_an[5] = (u16)bx;
+        }
+        bx += 15;
+    }
+    for (i = 0; i < 4; i++) {
+        tm_set(TIME_ANIME3);
+        M.girl_y--;
+        efc_draw(0);
+        tm_wait();
+    }
+    for (i = 4; i > 0; i--) {
+        if (i > 2) M.girl_x += bxs;
+        M.girl_y++;
+        tm_set(TIME_ANIME3);
+        M.girl_dir++;
+        girl_draw();
+        tm_wait();
+    }
+    girl_spin();
+}
+
+/* 3 to marsh */
+static void efc_to_marsh(void)
+{
+    int i;
+    an_girl(g_an, gw(M.girl_dir * 2 + M.girl_anm));
+    for (i = 0; i < 5; i++) {
+        tm_set(TIME_ANIME2);
+        if (g_an[5] != 0) { g_an[4] |= 0x7000; g_an[5] |= 0x7800; }          /* effect chips 14, 15 */
+        efc_draw(0);
+        g_an[5] &= 0x07FF; g_an[4] &= 0x07FF;
+        an_down();
+        tm_wait();
+    }
+    an_zero(g_an);
+    g_an[2] = 0x0180; g_an[3] = 0x01C0;                                      /* water chips over the girl */
+    for (i = 0; i < 24; i++) {
+        tm_set(TIME_MAP_MOVE);
+        efc_draw(1);
+        tm_wait();
+    }
+    g_an[2] = 0; g_an[3] = 0;
+    efc_draw(1);
+}
+
+/* 4 from marsh */
+static void efc_from_marsh(void)
+{
+    int i, bx = gw(M.girl_dir * 2 + M.girl_anm);
+    an_zero(g_an);
+    for (i = 0; i < 4; i++) {
+        tm_set(TIME_ANIME1);
+        efc_draw(0);
+        tm_wait();
+        if (g_an[0] == 0) {
+            g_an[5] &= 0x07FF; g_an[4] &= 0x07FF;
+            g_an[0] = g_an[2]; g_an[1] = g_an[3]; g_an[2] = g_an[4]; g_an[3] = g_an[5];
+            g_an[4] = (u16)bx; bx++; g_an[5] = (u16)bx;
+            if (g_an[5] != 0) { g_an[4] |= 0x7000; g_an[5] |= 0x7800; }
+        }
+        bx += 15;
+    }
+}
+
+/* EFC_FALLS_SNOW */
+static void efc_falls_snow(void)
+{
+    u16 *t[2];
+    int k, i;
+    t[0] = g_an1; t[1] = g_an2;
+    for (k = 0; k < 2; k++) {
+        t[k][5] = t[k][1]; t[k][4] = t[k][0];
+        t[k][3] = t[k][2] = t[k][1] = t[k][0] = 0;
+        t[k][4] |= 0x4000; t[k][5] |= 0x4800;                                /* effect chips 8, 9 */
+    }
+    g_an2[4] |= 0x5000; g_an2[5] |= 0x5800;                                  /* effect chips 10, 11 */
+    for (i = 0; i < 6; i++) {
+        an_load(g_an1); tm_set(TIME_FALLS_ANM); efc_draw(0); tm_wait();
+        an_load(g_an2); tm_set(TIME_FALLS_ANM); efc_draw(0); tm_wait();
+    }
+}
+
+/* EFC_FALLS: the girl falls efc_falls_len chips, dives depth chips and (snow) throws up snow or (water) stays under */
+static void efc_falls(int depth, int snow, int locchk_off)
+{
+    int cx = M.falls_len - 2, d, i;
+    if (cx > 0) shift_mapmov(0, 1, cx, 2, locchk_off);
+    shift_mapmov(0, 1, 2, 2, 1);
+    for (d = 0; d < depth; d++) {
+        an_down();
+        if (d != 2) { g_an[4] |= 0x4000; g_an[5] |= 0x4800; }
+        tm_set(TIME_FALLS_ANM);
+        efc_draw(0);
+        tm_wait();
+    }
+    if (snow) {
+        efc_falls_snow();
+        tm_set(TIME_FALLS_ANM * 4); tm_wait();
+    } else {
+        for (i = 0; i < 12; i++) {
+            tm_set(TIME_FALLS_ANM);
+            an_load(g_an2);
+            view_bg_draw();
+            tm_wait();
+        }
+    }
+    shift_mapmov(0, 1, 2, 0, 1);
+}
+
+/* 7 falls (a waterfall) */
+static void efc_falls_water(void)
+{
+    static const u16 a1[6] = { 0x040E, 0x040F, 0x041E, 0x041F, 0x042E, 0x042F };
+    static const u16 a2[6] = { 0x040C, 0x040D, 0x041C, 0x041D, 0x042C, 0x042D };
+    shift_mapmov(0, 1, 2, 0, 0);
+    memcpy(g_an1, a1, sizeof g_an1); memcpy(g_an2, a2, sizeof g_an2);
+    efc_falls(3, 0, 0);
+}
+
+/* 12 fall (into snow) */
+static void efc_falls_snowfield(void)
+{
+    static const u16 a1[6] = { 0x0008, 0x0009, 0x0018, 0x0019, 0x0028, 0x0029 };
+    static const u16 a2[6] = { 0x000A, 0x000B, 0x001A, 0x001B, 0x002A, 0x002B };
+    shift_mapmov(0, 1, 1, 0, 0);
+    memcpy(g_an1, a1, sizeof g_an1); memcpy(g_an2, a2, sizeof g_an2);
+    efc_falls(2, 1, 1);
+}
+
+static void efc_updown_out(void)             /* EFC_UPDOWN_OUT */
+{
+    tm_set(TIME_ANIME2); an_load(g_an1); efc_draw(0); tm_wait();
+    tm_set(TIME_ANIME2); an_load(g_an2); efc_draw(0); tm_wait();
+    tm_set(TIME_ANIME2); an_zero(g_an); efc_draw(0); tm_wait();
+}
+
+static void efc_updown_in(int dirv)          /* EFC_UPDOWN_IN: 1 up, -1 down */
+{
+    int i;
+    tm_set(TIME_ANIME2); an_zero(g_an); efc_draw(0); tm_wait();
+    tm_set(TIME_ANIME2); an_load(g_an2); efc_draw(0); tm_wait();
+    tm_set(TIME_ANIME2); an_load(g_an1); efc_draw(0); tm_wait();
+    M.girl_anm++;                                                /* ANIME_COUNT_REPEAT */
+    if (M.girl_anm >= 2) M.girl_anm = 0;
+    tm_set(TIME_ANIME2); walk_draw(); tm_wait();
+    for (i = 0; i < 3; i++) {
+        M.girl_y += dirv;
+        tm_set(TIME_ANIME2); walk_draw(); tm_wait();
+    }
+}
+
+/* the upper half pattern pair (UP, FROM_UP) and lower half pair (DOWN, FROM_DOWN) of the two frames */
+static void an_up_frames(int di, int si)
+{
+    u16 w;
+    an_zero(g_an1); an_zero(g_an2);
+    w = (u16)(gw(di) + 16);
+    g_an1[0] = w; g_an1[1] = (u16)(w + 1); g_an1[2] = (u16)(w + 16); g_an1[3] = (u16)(w + 17);
+    w = (u16)(gw(si) + 32);
+    g_an2[0] = w; g_an2[1] = (u16)(w + 1);
+}
+static void an_down_frames(int di, int si)
+{
+    u16 w;
+    an_zero(g_an1); an_zero(g_an2);
+    w = gw(di);
+    g_an1[2] = w; g_an1[3] = (u16)(w + 1); g_an1[4] = (u16)(w + 16); g_an1[5] = (u16)(w + 17);
+    w = gw(si);
+    g_an2[4] = w; g_an2[5] = (u16)(w + 1);
+}
+
+/* 15 flee from the war god */
+static void efc_busin(void)
+{
+    int i;
+    W.dir_x = W.dir_y = 0;
+    for (i = 0; i < 6; i++) {
+        tm_set(TIME_MAP_SHIFT);
+        M.girl_y++;
+        walk_draw();
+        tm_wait();
+    }
+}
+
+static void map_efc(int n)
+{
+    u16 w;
+    if (n < 1 || n > 15) return;                                 /* MAP_EFC_SET: out of range = RET */
+    tm_wait();
+    if (!M.map) return;
+    g_shown_ok = 0;
+    switch (n) {
+    case 1:  efc_to_hole(); break;
+    case 2:  W.grand_level = 0; efc_from_hole(); break;
+    case 3:  efc_to_marsh(); break;
+    case 4:  W.grand_level = -1; efc_from_marsh(); break;
+    case 5:  case 6: break;                                      /* camp: empty in the original */
+    case 7:  efc_falls_water(); break;
+    case 8:  an_up_frames(M.girl_anm == 0 ? 3 : 2, M.girl_anm == 0 ? 2 : 3); efc_updown_out(); break;
+    case 9:  an_down_frames(M.girl_anm == 0 ? 1 : 0, M.girl_anm == 0 ? 0 : 1); efc_updown_out(); break;
+    case 10: an_up_frames(M.girl_anm == 0 ? 0 : 1, M.girl_anm == 0 ? 1 : 0); efc_updown_in(1); break;
+    case 11: an_down_frames(M.girl_anm == 0 ? 2 : 3, M.girl_anm == 0 ? 3 : 2); efc_updown_in(-1); break;
+    case 12: efc_falls_snowfield(); break;
+    case 13:                                                     /* left */
+        an_zero(g_an1); an_zero(g_an2);
+        w = gw(M.girl_anm == 0 ? 5 : 4);
+        g_an1[0] = (u16)(w + 1); g_an1[2] = (u16)(w + 17); g_an1[4] = (u16)(w + 33);
+        efc_updown_out();
+        break;
+    case 14:                                                     /* right */
+        an_zero(g_an1); an_zero(g_an2);
+        w = gw(M.girl_anm == 0 ? 7 : 6);
+        g_an1[1] = w; g_an1[3] = (u16)(w + 16); g_an1[5] = (u16)(w + 32);
+        efc_updown_out();
+        break;
+    case 15: efc_busin(); break;
+    }
+}
+
+/* MUSYA_CAMP -> MAP_CAMP (VIEWMAP.ASM). BX 1: load the camp bank (bank 5 = CIPC05.BNK), girl faces front, camp mode; 2: the normal
+ * bank 5 again, the girl's direction as it was, walk mode. Then the view is drawn again (MAP_CAMP_DRAW; the 2 x TIME_MAP_MOVE
+ * pause of the original is not reproduced: the screen is drawn once). */
+static int g_camp_bak_dir;
+
+static void map_camp(int m)
+{
+    int keep_sw = M.bank_sw;
+    if (!M.map) return;
+    if (m == 2) { M.girl_dir = g_camp_bak_dir; M.walk_mode = 0; }
+    else { g_camp_bak_dir = M.girl_dir; M.girl_dir = 0; M.walk_mode = 1; }
+    M.bank_sw = 1 << BANK_GIRL;                                  /* MAP_CAMP loads bank 5 only, whatever the switch bits say */
+    load_banks();
+    M.bank_sw = keep_sw;
+    view_redraw(1);
+}
+
 /* MUSYA_WALK: BX 1 day, 2 night, 3 day -> night, 4 night -> day, 5 continue, 6 / 7 west map palette interrupt off / on */
 static void walk_call(int mode)
 {
     int st;
     switch (mode) {
-    case 1: palette(0); t5_set(M.time_day); break;
-    case 2: palette(1); t5_set(M.time_night); break;
+    case 1: palette(0); t5_set(M.time_day); pulse_on(); break;
+    case 2: palette(1); t5_set(M.time_night); pulse_on(); break;
     case 3: fade_begin(0, TIME_EVENING); t5_set(TIME_EVENING); break;
     case 4: fade_begin(1, TIME_MORNING); t5_set(TIME_MORNING); break;
     case 5: t5_set(M.time_left); break;
-    default: note_once(1, "the west map palette interrupt (WWMUSYA 3 with 6 / 7)"); return;
+    case 6: pulse_off(); return;                                 /* MAP_PALET_EFC_OFF */
+    case 7: pulse_on(); return;                                  /* MAP_PALET_EFC */
+    default: return;
     }
     if (!M.map) { R_AX = 2; R_BX = R_CX = R_DX = R_SI = R_DI = R_BP = 0; return; }
     t8_set(0);
@@ -665,13 +1241,13 @@ static void p_WWMUSYA(void)
         break;
     case 2: M.time_day = (s16)R_BX; M.time_night = (s16)R_CX; R_AX = 0; break;       /* MUSYA_TIME */
     case 3: walk_call((s16)R_BX); break;                         /* MUSYA_WALK */
-    case 4: note_once(2, "WWMUSYA(4) effects"); R_AX = 0; break;
+    case 4: map_efc((s16)R_BX); R_AX = 0; break;                /* MUSYA_EFC */
     case 5:                                                      /* MUSYA_RELOC */
         M.loc_x = (s16)R_BX; M.loc_y = (s16)R_CX; M.girl_x = (s16)R_DX; M.girl_y = (s16)R_SI;
         view_redraw((s16)R_DI == 2 ? 2 : 1);
         R_AX = 0;
         break;
-    case 6: note_once(4, "the arrow window of WWMUSYA(6) (the pad needs none)"); break;       /* MUSYA_MODE_RPG */
+    case 6: break;                                               /* MUSYA_MODE_RPG: opens the arrow window (WIDDIRSL), the pad needs none */
     case 7: break;                                               /* MUSYA_MODE_NORMAL */
     case 8: view_redraw((s16)R_BX == 2 ? 2 : 1); break;          /* MUSYA_REDRAW */
     case 9: load_banks(); break;                                 /* MUSYA_RELOAD: after a battle the banks are read again */
@@ -681,7 +1257,7 @@ static void p_WWMUSYA(void)
     case 11: M.falls_len = (s16)R_BX; break;                     /* MUSYA_FALLS */
     case 12: M.girl_dir = (s16)R_BX & 3; break;                  /* MUSYA_GIRLDIR */
     case 13: map_shift((s16)R_BX, (s16)R_CX, (s16)R_DX, (s16)R_SI, (s16)R_DI); break;     /* MUSYA_MAPSHIFT */
-    case 14: note_once(16, "WWMUSYA(14) camp"); break;
+    case 14: map_camp((s16)R_BX); break;                         /* MUSYA_CAMP */
     case 15: R_BX = (s16)prims_select(); break;                  /* MUSYA_SLCT: the RPG select window is the SLCT window here */
     case 16: break;                                              /* MUSYA_AFTERCAMPLD: reloads the pad window patterns */
     case 17:                                                     /* MUSYA_STATUS */
@@ -689,18 +1265,17 @@ static void p_WWMUSYA(void)
         R_BX = M.loc_x + M.girl_x;
         R_CX = M.loc_y + M.girl_y;
         break;
-    case 18: {                                                   /* MUSYA_DAY_NIGHT: the cross fade is not ported */
+    case 18: {                                                   /* MUSYA_DAY_NIGHT */
         int m = (s16)R_BX;
-        if (m == 3 || m == 4) note_once(64, "the day <-> night palette cross fade");
-        if (m == 1 || m == 4) palette(0); else if (m == 2 || m == 3) palette(1);
+        if (m == 1) palette(0);
+        else if (m == 2) palette(1);
+        else if ((m == 3 || m == 4) && type_ok(M.type)) {         /* PALET_EVENING / PALET_MORNING: PALET_OV_LAP, 20 steps every 5 V-syncs */
+            fade_begin(m == 4, TIME_PALET_OL);
+            while (g_fade_on) { fade_step(); plat_frame(); }
+        }
         break; }
-    case 19: {                                                   /* MUSYA_EDIT: the flag is kept, the map is not changed yet */
-        int k = (s16)R_BX;
-        note_once(128, "WWMUSYA(19) map edits");
-        if (k >= 1 && k < NEDIT) M.edit[k] = 1;
-        else if (k >= 10 && k <= 14) { /* chest close 1..5 clears the open flag of 5..9 */ M.edit[k - 5] = 0; }
-        break; }
-    case 20: M.syugo = (s16)R_BX; note_once(256, "WWMUSYA(20) guardian star chips"); break;
+    case 19: map_edition((s16)R_BX); break;                      /* MUSYA_EDIT */
+    case 20: M.syugo = (s16)R_BX; break;                         /* MAP_SYUGO_SET: only stores the star, edit 2 draws it */
     case 21: load_map(); break;                                  /* MUSYA_MAP_ONLY_LD */
     case 22: break;                                              /* MUSYA_MODE_CLEAR */
     case 23: R_BX = M.time_left; break;                          /* MUSYA_TIMEREAD */

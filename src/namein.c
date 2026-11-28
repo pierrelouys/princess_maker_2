@@ -15,12 +15,15 @@
  * Deviations (pad instead of mouse and keyboard):
  *   - D-pad moves the key cursor, CIRCLE presses a key, CROSS is backspace, START is "Done", TRIANGLE cancels (right mouse button),
  *     SELECT on the first screen skips the whole input (the PLUS key in the original). Keyboard typing is not read.
- *   - age: UP/DOWN +-1, LEFT/RIGHT +-10, instead of the digit pad (the same 10..99 range), CIRCLE accepts.
+ *   - age: two digits, one highlighted; LEFT/RIGHT choose the digit, UP/DOWN change it (tens 1..9, units 0..9, wrapping), so the\n *     value is always 10..99 like WIDAGE; instead of the digit pad. CIRCLE accepts.
  *   - calendar: the cursor walks day by day (LEFT/RIGHT), week by week (UP/DOWN), month by month (L/R triggers), CIRCLE accepts.
  *   - the colour overlap between the family and daughter name colours (COLOR_OL) and the fade-in are not done; the text colours are
  *     palette 15 (normal) and 14 (highlight), guessed from the source constants. The mini number font is a 3 x 5 pattern drawn doubled.
- *   - the guardian star text of the English build and the "Kanji" tab are not done. Forbidden names (a Japanese list) are not checked.
+ *   - the "Kanji" tab is not done (the guardian star text is not a gap: WIDBORTH.ASM never uses DSP_SEIZA). Forbidden names (a Japanese list) are not checked.
  *   - weekdays come from cal_week_check() (VAL_WEEK) when the calendar is ready, else from a Gregorian formula.
+ * 400 LINE ADAPTATION: the original screen is 480 lines (40 line wood bars FRMNAMEU / FRMNAMED above and below the 400 line picture).
+ * Here the bars are not drawn, the picture is shown whole, and all positions are 400 line values measured on the English screens.
+ * Text is the 8x16 English font of PM2.EXE (gfx.c); letters sit bare on the panel; the calendar ground is the FRMBORT picture colour.
  * Not verified: nothing compiled into the game or run (gcc -fsyntax-only only). Positions follow the source constants.
  */
 #include "namein.h"
@@ -58,13 +61,24 @@ static void frame_load(const char *l, const char *r)
     if (prims_load_pt1(&g_fl, l)) plog("NAMEIN: %s missing", l);
     if (prims_load_pt1(&g_fr, r)) plog("NAMEIN: %s missing", r);
 }
-static void frame_put(void) { put_rec0(&g_fl); put_rec0(&g_fr); }
-static void panel_clear(void) { gfx_box(120, 152, 511, 328, COL_BACK); }   /* ALL_MES_CLEAR: columns 15..63, lines 152..328 */
+static int g_bg = COL_BACK;                      /* colour of the panel / calendar ground, sampled from the frame pictures */
+static void frame_put(void)
+{
+    put_rec0(&g_fl); put_rec0(&g_fr);
+    g_bg = gfx_pixel(130, 190);                  /* inside the panel, clear of the corner ornaments */
+}
+/* The screen is 400 lines here; the original is 480 with a 40 line wood bar above and below (FRMNAMEU / FRMNAMED). Those bars
+ * are not drawn: the 400 line picture is shown whole, and every y below is a 400 line coordinate (the 480 value minus 40). */
+static void panel_clear(void) { gfx_box(118, 124, 517, 338, g_bg); }
 
 static void message(const char *s, int x, int y, int line_clear)
 {
-    if (line_clear) gfx_box(x, y, x + 40 * 8, y + 17, COL_BACK);
+    if (line_clear) gfx_box(x, y, x + 40 * 8, y + 17, g_bg);
     gfx_text(x, y, s, COL_TEXT, 0);
+}
+static void message_c(const char *s, int y)      /* centred on the panel (middle x = 317) */
+{
+    gfx_text(317 - gfx_text_w(s) / 2, y, s, COL_TEXT, 0);
 }
 
 /* ---------------------------------------------------------------- script variables */
@@ -90,25 +104,26 @@ static int key_char(int mode, int c, int r)
 }
 
 static const char *FUNC_NAME[4] = { "Done", "Back", "Letters", "Symbols" };
-static const int   FUNC_X[4]    = { 136, 200, 264, 336 };
+static const int   FUNC_X[4]    = { 137, 200, 264, 337 };   /* measured on the English build: bare words, no buttons */
+#define KEY_X(c) (145 + 32 * (c))                         /* glyph left; the letters sit directly on the panel */
+#define KEY_Y(r) (198 + (r) * 85 / 4)                      /* 21.25 line pitch */
+#define FUNC_Y   309
 
 static void key_draw(int mode, int c, int r, int sel)
 {
-    int x = 136 + 32 * c, y = 200 + 20 * r, ch = key_char(mode, c, r);
-    char s[3];
-    if (ch == '.' && mode == 1) { gfx_box(x, y, x + 15, y + 19, COL_BACK); return; }
-    gfx_box(x, y, x + 15, y + 19, COL_TEXT);
-    gfx_box(x + 1, y + 1, x + 14, y + 18, sel ? COL_HI : COL_DARK);
+    int x = KEY_X(c), y = KEY_Y(r), ch = key_char(mode, c, r);
+    char s[2];
+    gfx_box(x - 4, y - 1, x + 11, y + 17, sel ? COL_HI : g_bg);
+    if (ch == '.' && mode == 1) return;                    /* unused symbol slot */
     s[0] = (char)ch; s[1] = 0;
-    gfx_text(x + 4, y + 2, s, sel ? COL_BACK : COL_TEXT, 0);
+    gfx_text(x, y, s, sel ? COL_BACK : COL_TEXT, 0);
 }
 static void func_draw(int i, int sel, int mode)
 {
-    int x = FUNC_X[i], y = 310, w = gfx_text_w(FUNC_NAME[i]);
-    int on = sel || (i == 2 && mode == 0) || (i == 3 && mode == 1);
-    gfx_box(x, y, x + 47, y + 19, COL_TEXT);
-    gfx_box(x + 1, y + 1, x + 46, y + 18, sel ? COL_HI : (on ? 3 : COL_DARK));
-    gfx_text(x + (48 - w) / 2, y + 2, FUNC_NAME[i], sel ? COL_BACK : COL_TEXT, 0);
+    int x = FUNC_X[i], w = gfx_text_w(FUNC_NAME[i]);
+    int on = (i == 2 && mode == 0) || (i == 3 && mode == 1);
+    gfx_box(x - 3, FUNC_Y - 1, x + w + 2, FUNC_Y + 17, sel ? COL_HI : g_bg);
+    gfx_text(x, FUNC_Y, FUNC_NAME[i], sel ? COL_BACK : (on ? COL_HI : COL_TEXT), 0);
 }
 static void keys_draw(int mode, int sc, int sr)   /* sr 5 = function row, sc = function index */
 {
@@ -116,16 +131,10 @@ static void keys_draw(int mode, int sc, int sr)   /* sr 5 = function row, sc = f
     for (c = 0; c < 12; c++) for (r = 0; r < 5; r++) key_draw(mode, c, r, sr < 5 && sc == c && sr == r);
     for (i = 0; i < 4; i++) func_draw(i, sr == 5 && sc == i, mode);
 }
-static void name_draw(const char *buf, int len)
+static void name_draw(const char *buf, int len)          /* the typed name, centred above the prompt */
 {
-    int i;
-    char s[2] = { 0, 0 };
-    gfx_box(144, 136, 487, 162, COL_BACK);
-    for (i = 0; i < NAME_MAX; i++) {
-        gfx_hline(200 + 16 * i, 200 + 16 * i + 11, 160, COL_DARK);
-        if (i < len) { s[0] = buf[i]; gfx_text(200 + 16 * i + 2, 140, s, COL_HI, 0); }
-    }
-    if (len < NAME_MAX) gfx_hline(200 + 16 * len, 200 + 16 * len + 11, 160, COL_TEXT);
+    gfx_box(124, 130, 511, 148, g_bg);
+    if (len > 0) gfx_text(317 - len * 4, 130, buf, COL_HI, 0);
 }
 
 /* returns 0 = ok (buf, *len set), 1 = skip, 2 = cancel */
@@ -135,7 +144,7 @@ static int name_select(const char *msg, int can_skip, char *out, int *outlen)
     int len = 0, mode = 0, c = 0, r = 0;
     memset(buf, 0, sizeof(buf));
     panel_clear();
-    message(msg, 160, 168, 0);
+    message(msg, 162, 166, 0);
     name_draw(buf, len);
     keys_draw(mode, c, r);
     for (;;) {
@@ -173,22 +182,17 @@ static int name_select(const char *msg, int can_skip, char *out, int *outlen)
 }
 
 /* ---------------------------------------------------------------- calendars */
-static const u8 DIGIT[10][5] = {
-    { 7, 5, 5, 5, 7 }, { 2, 6, 2, 2, 7 }, { 7, 1, 7, 4, 7 }, { 7, 1, 7, 1, 7 }, { 5, 5, 7, 1, 1 },
-    { 7, 4, 7, 1, 7 }, { 7, 4, 7, 5, 7 }, { 7, 1, 2, 2, 2 }, { 7, 5, 7, 5, 7 }, { 7, 5, 7, 1, 7 } };
-static void digit(int x, int y, int d, int col)
-{
-    int r, b;
-    for (r = 0; r < 5; r++) for (b = 0; b < 3; b++)
-        if (DIGIT[d][r] & (4 >> b)) gfx_box(x + b * 2, y + r * 2, x + b * 2 + 1, y + r * 2 + 1, col);
-}
+/* Numbers are printed with the 8x16 text font like the original's day numbers (a 13 line pitch makes the rows overlap in
+ * the blank lines of the glyphs, as on the original screen). */
 static void number(int x, int y, int v, int ndig, int col, int blank_zero)
 {
+    char s[8];
     int i, d;
     for (i = ndig - 1; i >= 0; i--) {
         d = v % 10; v /= 10;
         if (blank_zero && d == 0 && v == 0 && i < ndig - 1) continue;
-        digit(x + i * 8, y, d, col);
+        s[0] = (char)('0' + d); s[1] = 0;
+        gfx_text(x + i * 8, y, s, col, 0);
     }
 }
 
@@ -219,34 +223,35 @@ typedef struct { int year, month, days, week; } Mon;
 static Mon g_mon[12];
 static Bank g_week;
 
-static void mon_origin(int i, int *x, int *y) { *x = (6 + 25 * (i % 3)) * 8; *y = 42 + 86 * (i / 3); }
+/* Layout measured on the English screen, 400 line coordinates: 3 x 4 months, 190 px / 85 lines apart. Year at the top left of a
+ * block, the month number below it, the weekday header picture (FRMBWEEK) right of them, then up to 6 week rows 13 lines apart.
+ * Day cells are 24 px wide, numbers right aligned in them. */
+static void mon_origin(int i, int *x, int *y) { *x = 50 + 190 * (i % 3); *y = 36 + 85 * (i / 3); }
 static void day_cell(int i, int d, int *x, int *y)
 {
     int ox, oy, pos = g_mon[i].week + d - 1;
     mon_origin(i, &ox, &oy);
-    *x = ox + 24 * (pos % 7); *y = oy + 13 * (pos / 7);
+    *x = ox + 24 * (pos % 7) - 1; *y = oy + 8 + 13 * (pos / 7);
 }
 static void day_draw(int i, int d, int sel)
 {
     int x, y, pos = g_mon[i].week + d - 1, col = (pos % 7 == 0) ? 13 : COL_TEXT;
     day_cell(i, d, &x, &y);
-    gfx_box(x, y, x + 23, y + 12, sel ? COL_HI : COL_BACK);
-    number(x + 5, y + 1, d, 2, sel ? COL_BACK : col, 1);
+    gfx_box(x + 2, y + 1, x + 23, y + 14, sel ? COL_HI : g_bg);
+    number(x + (d < 10 ? 10 : 2), y - 2, d, d < 10 ? 1 : 2, sel ? COL_BACK : col, 0);
 }
 static void cal_draw_all(int sy, int sm)
 {
     int i, d;
-    const Pat *wp;
-    gfx_box(16, 4, 623, 383, COL_BACK);
-    wp = bank_rec_pat(&g_week, 0);
+    const Pat *wp = bank_rec_pat(&g_week, 0);
     for (i = 0; i < 12; i++) {
         int ox, oy, y = sy, m = sm + i;
         while (m > 12) { m -= 12; y++; }
         g_mon[i].year = y; g_mon[i].month = m; g_mon[i].days = month_days(y, m); g_mon[i].week = first_week(y, m);
         mon_origin(i, &ox, &oy);
-        if (wp && wp->pix) gfx_put(wp, ox, oy - 7, 0);
-        number(ox, oy - 19, y, 4, COL_TEXT, 0);
-        number(ox + 60, oy - 19, m, 2, COL_TEXT, 1);
+        if (wp && wp->pix) gfx_put(wp, ox - 2, oy - 5, 0);
+        number(ox - 33, oy, y, 4, COL_TEXT, 0);
+        number(ox - 17, oy + 13, m, 2, COL_TEXT, 1);
         for (d = 1; d <= g_mon[i].days; d++) day_draw(i, d, 0);
     }
 }
@@ -260,12 +265,23 @@ static int date_select(int who, int sy, int sm, int *oy, int *om, int *od)
     bank_clear(&g_week);
     prims_load_pt1(&g_week, "FRMBWEEK");
     frame_put();
+    g_bg = gfx_pixel(100, 200);                  /* the calendar ground comes from the FRMBORT pictures */
     cal_draw_all(sy, sm);
-    message(who == 2 ? "Please select your daughter's birthday." : "Please select your birthday.", 208, 6, 0);
+    message(who == 2 ? "Please select your daughter's birthday." : "Please select your birthday.", 208, 8, 0);
     day_draw(mi, d, 1);
     for (;;) {
-        u32 e = wait_press();
+        u32 e;
         int ni = mi, nd = d, step = 0;
+        gfx_box(24, 8, 112, 20, 0);            /* current date in black boxes at the top left: year, month, day */
+        snprintf(hdr, sizeof(hdr), "%d", g_mon[mi].year);
+        gfx_text(26, 4, hdr, COL_TEXT, 0);
+        gfx_box(116, 8, 136, 20, 0);
+        snprintf(hdr, sizeof(hdr), "%d", g_mon[mi].month);
+        gfx_text(118, 4, hdr, COL_TEXT, 0);
+        gfx_box(144, 8, 164, 20, 0);
+        snprintf(hdr, sizeof(hdr), "%d", d);
+        gfx_text(146, 4, hdr, COL_TEXT, 0);
+        e = wait_press();
         if (e & PM2_BTN_TRIANGLE) return 2;
         if (e & PM2_BTN_LEFT) step = -1;
         if (e & PM2_BTN_RIGHT) step = 1;
@@ -284,9 +300,6 @@ static int date_select(int who, int sy, int sm, int *oy, int *om, int *od)
             mi = ni; d = nd;
             day_draw(mi, d, 1);
         }
-        gfx_box(24, 6, 120, 21, COL_BACK);
-        snprintf(hdr, sizeof(hdr), "%d/%02d/%02d", g_mon[mi].year, g_mon[mi].month, d);
-        gfx_text(24, 6, hdr, COL_HI, 0);
         if ((e & (PM2_BTN_CIRCLE | PM2_BTN_START)) && !(g_mon[mi].month == 2 && d == 29)) {
             *oy = g_mon[mi].year; *om = g_mon[mi].month; *od = d;
             return 0;
@@ -297,24 +310,31 @@ static int date_select(int who, int sy, int sm, int *oy, int *om, int *od)
 /* ---------------------------------------------------------------- age and blood type */
 static int age_select(int *age)
 {
-    int a = 30;
-    char s[24];
+    int d[2], sel = 0, i, a = *age;
+    char s[2];
+    if (a < 10) a = 10;
+    if (a > 99) a = 99;
+    d[0] = a / 10; d[1] = a % 10;
     frame_load("FRMNAMEL", "FRMNAMER");
     frame_put();
     panel_clear();
-    message("Please enter your age.", 160, 168, 0);
+    message_c("Please enter your age.", 166);
     for (;;) {
         u32 e;
-        gfx_box(300, 230, 400, 262, COL_BACK);
-        snprintf(s, sizeof(s), "< %2d >", a);
-        gfx_text(320, 240, s, COL_HI, 0);
+        gfx_box(280, 222, 360, 256, g_bg);
+        for (i = 0; i < 2; i++) {                 /* the highlighted digit is the one UP / DOWN change */
+            int x = 291 + i * 29;
+            gfx_box(x, 226, x + 23, 252, i == sel ? COL_HI : g_bg);
+            s[0] = (char)('0' + d[i]); s[1] = 0;
+            gfx_text(x + 8, 231, s, i == sel ? COL_BACK : COL_TEXT, 0);
+        }
         e = wait_press();
         if (e & PM2_BTN_TRIANGLE) return 2;
-        if ((e & PM2_BTN_UP) && a < 99) a++;
-        if ((e & PM2_BTN_DOWN) && a > 10) a--;
-        if (e & PM2_BTN_RIGHT) a = a + 10 > 99 ? 99 : a + 10;
-        if (e & PM2_BTN_LEFT) a = a - 10 < 10 ? 10 : a - 10;
-        if (e & (PM2_BTN_CIRCLE | PM2_BTN_START)) { *age = a; return 0; }
+        if (e & PM2_BTN_LEFT) sel = 0;
+        if (e & PM2_BTN_RIGHT) sel = 1;
+        if (e & PM2_BTN_UP)   { d[sel]++; if (d[sel] > 9) d[sel] = sel == 0 ? 1 : 0; }   /* tens 1..9, units 0..9, both wrap */
+        if (e & PM2_BTN_DOWN) { d[sel]--; if (d[sel] < (sel == 0 ? 1 : 0)) d[sel] = 9; }
+        if (e & (PM2_BTN_CIRCLE | PM2_BTN_START)) { *age = d[0] * 10 + d[1]; return 0; }   /* always 10..99, as WIDAGE */
     }
 }
 
@@ -326,12 +346,12 @@ static int blood_select(int *blood)
     frame_load("FRMNAMEL", "FRMNAMER");
     frame_put();
     panel_clear();
-    message("Choose your daughter's blood type.", 160, 168, 0);
+    message_c("Choose your daughter's blood type.", 166);
     for (;;) {
         u32 e;
         for (i = 0; i < 4; i++) {
-            gfx_box(X[i] - 8, 232, X[i] + 40, 262, i == sel ? COL_HI : COL_BACK);
-            gfx_text(X[i] + (i == 3 ? 0 : 8), 238, N[i], i == sel ? COL_BACK : COL_TEXT, 0);
+            gfx_box(X[i] - 8, 228, X[i] + 40, 250, i == sel ? COL_HI : g_bg);
+            gfx_text(X[i] + (i == 3 ? 0 : 8), 231, N[i], i == sel ? COL_BACK : COL_TEXT, 0);
         }
         e = wait_press();
         if (e & PM2_BTN_TRIANGLE) return 2;

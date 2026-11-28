@@ -59,9 +59,13 @@ static u64 now_us(void)
     return (u64)sceKernelGetSystemTimeWide();
 }
 
+int psp_mem_start(void);                /* mem_psp.c: measure the heap end once, before the big allocations below */
+
 void plat_init(void)
 {
     int th;
+
+    psp_mem_start();
 
     th = sceKernelCreateThread("exit_thread", cb_thread, 0x11, 0xFA0, 0, NULL);
     plog("plat_init: exit thread create th=0x%08X", (unsigned)th);

@@ -7,7 +7,7 @@ Staged by `tools/psplink/run.sh`. This folder is `host0:/` for PSPLINK.
 | `PM2PORT.prx` | the module PSPLINK loads (`ldstart host0:/PM2PORT.prx`) |
 | `PM2PORT.elf` | same PRX link, unstripped: symbols for PSPLINK / GDB |
 | `EBOOT.PBP` | same objects, plain (non-PRX) link, for a memory stick (`ms0:/PSP/GAME/PM2/`; copy `data/` next to it) |
-| `data/` | the original English DOS files the port reads (`LIBINDEX.DIR`, `*.LBX`, `*.GNX`, `PM2.EXE`, `PM2.CNF`, `PM2GM.BNK`, ...) |
+| `data/` | the original English DOS files the port reads (`LIBINDEX.DIR`, `*.LBX`, `*.GNX`, `PM2.EXE`, `PM2.CNF`, `PM2GM.PHD`, `PM2GM.PBD`, ...) |
 | `pm2_log.txt` | written by the game when it runs (also followed by `run.sh`) |
 
 ## Run

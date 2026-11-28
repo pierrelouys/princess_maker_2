@@ -49,6 +49,16 @@ static void ms_put(const Bank *b, int num)
     if (p->pix) gfx_put(p, p->xb * 8, p->y, p->mask != NULL);
 }
 
+void mainscr_title_bars(void)
+{
+    Bank b;
+    memset(&b, 0, sizeof(b));
+    if (ms_load(&b, "FRMMAINU") == 0 && b.npat > 0 && b.pat[0].pix) gfx_put(&b.pat[0], 0, 0, b.pat[0].mask != NULL);
+    bank_clear(&b);
+    if (ms_load(&b, "FRMMAIND") == 0 && b.npat > 0 && b.pat[0].pix) gfx_put(&b.pat[0], 0, GFX_H - 40, b.pat[0].mask != NULL);
+    bank_clear(&b);
+}
+
 static void frame_room(void)
 {
     Bank b;
@@ -74,16 +84,33 @@ static void frame_room(void)
     }
 }
 
-static void put_hpmp(void)
+/* PT_P_UNIT with NUM1 = 0 (gold): record 0 of FXUNIT at byte column xb, pixel row y, origin of the record ignored
+ * (PATTAN_PTX), not masked. profwin.c does the same for the profile window. */
+static void put_gold_unit(int xb, int y)
+{
+    Bank b;
+    const Pat *p;
+    memset(&b, 0, sizeof(b));
+    if (ms_load(&b, "FXUNIT") == 0) {
+        p = bank_rec_pat(&b, 0);
+        if (p && p->pix) gfx_put(p, xb * 8, y, 0);
+    }
+    bank_clear(&b);
+}
+
+/* full = 1: PT_FRMFULL_5 (frame 2) puts FXHPMP records 0, 1, 2; full = 0: PT_FRMFULL_RPG_HPMP (frame 50) puts record 0 only */
+static void put_hpmp(int full)
 {
     Bank b;
     memset(&b, 0, sizeof(b));
     ms_load(&b, "FXHPMP");
     ms_put(&b, 0);
-    ms_put(&b, 1);
-    ms_put(&b, 2);
+    if (full) {
+        ms_put(&b, 1);
+        ms_put(&b, 2);
+    }
     bank_clear(&b);
-    bb_note_unimplemented("WWFRAME:gold unit");   /* PT_P_UNIT draws the gold figure at (77,107) */
+    put_gold_unit(77, 107);     /* PT_FRMFULL_5 / PT_FRMFULL_RPG_HPMP: XX1 = 77, YY1 = 107 */
 }
 
 static void frame_journey(void)
@@ -95,7 +122,7 @@ static void frame_journey(void)
     ms_put(&b, 0);
     ms_put(&b, 1);
     bank_clear(&b);
-    put_hpmp();
+    put_hpmp(1);
 }
 
 static void p_WWFRAME(void)
@@ -104,7 +131,7 @@ static void p_WWFRAME(void)
     loadscr_release();
     if (n == 100) { R_AX = (s16)g_frame; return; }
     g_frame = n;
-    if (n == 50)      put_hpmp();
+    if (n == 50)      put_hpmp(0);
     else if (n == 1)  frame_room();
     else if (n == 2)  frame_journey();
     /* 3..7: nothing, as in PT_FRMFULL */

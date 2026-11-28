@@ -14,7 +14,7 @@
  *    A negative high word takes the signed text of the LOW word only (SIGSTR on AX), as in the source.
  *  - Positions are in byte columns (8 px) for x and pixels for y, offsets from the profile base as in WINDOWS.INC / PICTUER.ASM.
  * Deviations
- *  - The star icon is ICON 88..97, which comes from a second file (ICON88) that this data set does not have: nothing is drawn there.
+ *  - The star icon is ICON 88..97 = ICON88, which is compiled into PM2.EXE (see icon88_load), not a library member.
  *  - A name longer than 16 columns starts at the left edge of its field (the source would wrap the 16 bit shift).
  *  - The PC-98 second-page copy in WIDPROF_R_* (VRM98 bank flip, only when MFLAG_MY is the PC9801) is not done: this is the DOS/V build.
  *  - The pictures are read on first use and kept.
@@ -91,13 +91,47 @@ static void load_all(void)
     pic_load(&g_blood, "FXBLOOD");
 }
 
-/* ICON.ASM ICON_PUT: icon number -> record of ICON.PT1; 0 and 88..97 draw nothing */
+/* ICON88.PT1 (the ten guardian star icons, 88..97) is not a library member: PATTAN.ASM compiles it into PM2.EXE (DATBIN segment,
+ * ICON88.INC, bank 100): ten 32 x 32 image records (type 2, origin 0,0, 4 columns wide) back to back. Found by that header
+ * and a chain of exactly ten such records. */
+static Pic g_icon88;
+static int g_icon88_tried;
+static int icon88_load(void)
+{
+    u32 n = 0, i, off;
+    int recs;
+    u8 *d;
+    if (g_icon88.ok) return 1;
+    if (g_icon88_tried) return 0;
+    g_icon88_tried = 1;
+    d = fs_read_loose("PM2.EXE", &n);
+    if (!d) { plog("profwin: PM2.EXE not found, no star icons"); return 0; }
+    for (i = 0; i + 12 <= n && !g_icon88.ok; i++) {
+        if (d[i] != 2 || d[i + 1] || d[i + 2] || d[i + 3] || d[i + 4] || d[i + 5] || d[i + 6] != 4 || d[i + 7] || d[i + 8] != 32 || d[i + 9]) continue;
+        off = i; recs = 0;
+        while (recs < 10 && off + 12 <= n) {
+            u32 csz = (u32)(d[off + 10] | (d[off + 11] << 8));
+            if (d[off] != 2 || d[off + 6] != 4 || d[off + 8] != 32 || csz == 0 || off + 12 + csz > n) break;
+            off += 12 + csz; recs++;
+        }
+        if (recs == 10 && bank_append(&g_icon88.b, d + i, off - i) == 0 && g_icon88.b.npat == 10) g_icon88.ok = 1;
+        else bank_clear(&g_icon88.b);
+    }
+    free(d);
+    plog("profwin: ICON88 %s", g_icon88.ok ? "found in PM2.EXE" : "NOT FOUND in PM2.EXE");
+    return g_icon88.ok;
+}
+
+/* ICON.ASM ICON_PUT: icon number -> record of ICON.PT1; 88..97 = record icon - 88 of ICON88; 0 draws nothing */
 static void icon_put(int icon, int xb, int y)
 {
     int rec;
     if (icon <= 0) return;
     if (icon >= 98) rec = icon - 98 + 87;
-    else if (icon >= 88) return;                 /* ICON88 bank: not in this data set */
+    else if (icon >= 88) {
+        if (icon <= 97 && icon88_load()) pic_put(&g_icon88, icon - 88, xb, y, 0);
+        return;
+    }
     else rec = icon - 1;
     if (!pic_load(&g_icon, "ICON")) return;
     pic_put(&g_icon, rec, xb, y, 0);

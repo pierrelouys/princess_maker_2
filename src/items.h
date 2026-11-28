@@ -1,4 +1,4 @@
-/* items.h - item engine of KOSO6/PARAEDIT.ASM (owned by Mr Brown).
+/* items.h - item engine of KOSO6/PARAEDIT.ASM.
  *
  * The owned items (ITEM_MAX, ITEM_ICON[], ITEM_GOLD[], ITEM_ATTR[]) and the three equipment slots (dress, armour, weapon)
  * live in the script variables, like the original. The strings (name, effect program, help) live in a byte image

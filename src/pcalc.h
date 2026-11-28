@@ -1,4 +1,4 @@
-/* pcalc.h - parameter engine of KOSO6/PARACALC.ASM (PCALC_*), owned by Mr Green.
+/* pcalc.h - parameter engine of KOSO6/PARACALC.ASM (PCALC_*).
  *
  * Everything works on the script variables (B_*, V_*, T_*, H_*, P_*, URA_*, FLAG_*, GIRL_*), like the original.
  * The module's own cells that the script cannot see (V_KOGK_KIN, T_BK_*, H_BK_*, GOLD_UPPER) are kept here.

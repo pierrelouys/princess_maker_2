@@ -6,7 +6,7 @@ asm,PM2/KOSO/BBCTOOL.ASM,prims.c,partial,SLCT SLCTX SLCPOS TXT TIMER etc
 asm,PM2/KOSO/BBCTOOL2.ASM,game.c,partial,FFDISK only
 asm,PM2/KOSO/BBCTOOL3.ASM,prims.c,partial,part of the primitive set
 asm,PM2/KOSO/BBTEXT.ASM,prims.c,partial,text printing in windows
-asm,PM2/KOSO/DMUSIC.ASM,music.c,partial,PLAY and MUSIC 1 2 6 8 only (6 on the FM backend only); FM (pmd.c) or General MIDI on the PSP (mmd.c and sasb.c)
+asm,PM2/KOSO/DMUSIC.ASM,music.c,partial,PLAY and MUSIC 1 2 6 8 only (6 on the FM backend only); FM (pmd.c) or General MIDI on the PSP (mmd.c and sas.c)
 asm,PM2/KOSO2/RANDAM.ASM,game.c,full,same scaling; shuffled bag instead of QRDGET
 asm,PM2/KOSO4/PICTUER.ASM,prims.c,partial,pattern banks and put; girl face names
 asm,PM2/KOSO4/WIDCLEND.ASM,calendar.c,partial,date rules done; calendar window not drawn
@@ -14,22 +14,22 @@ asm,PM2/KOSO4/WIDFACE.ASM,prims.c,partial,girl face only
 asm,PM2/KOSO4/WIDSLCT.ASM,prims.c,partial,plain native selection window
 asm,PM2/KOSO4/WIDTEXT.ASM,prims.c,partial,text window frame and text; no feed timer
 asm,PM2/KOSO6/UNITSTR.ASM,prims.c,partial,plain digits instead of full-width padded text
-asm,PM2/KOSO6/PARACALC.ASM,pcalc.c,full,all PCALC_* routines; GOLD* helpers are C functions only (GOLDADD prim stays in game.c); not compiled
-asm,PM2/KOSO10/MAINLP.ASM,prims.c,partial,ending child functions 3 4 5 6 8 9 10 11 14 15 16 17 18 19 (ending.c holds 3 4 6 8 18 19); 7 12 13 (staff roll) not done
+asm,PM2/KOSO6/PARACALC.ASM,pcalc.c,full,all PCALC_* routines; GOLD* helpers are C functions only (GOLDADD prim stays in game.c)
+asm,PM2/KOSO10/MAINLP.ASM,prims.c,partial,ending child functions all handled: 3 4 6 8 18 19 in ending.c (12 / 13 = staff roll: plane text capture and window scroll), 5 9 10 11 14 15 16 17 in child_run() (prims.c: text position, roll timing, virtual window, line height, telop print / clear / put / scroll); only 7 (ENDTEXT2N, not called by any script) not done
 asm,PM2/KOSO11/MAINLP.ASM,prims.c,partial,DSKTOOL child: 1 101 102 201 202 203
 asm,PM2/KOSO11/WIDCMND.ASM,prims.c,partial,command window without mouse
-prim,PIC,prims.c,partial,"functions 1 to 5 (room picture 1 without the dissolve; girl picture 2 to 5 in girlwin.c) and 8 to 19 done; 6 and 7 (horizontal lines) and 20 missing"
-prim,PARC,prims.c,partial,functions 1 2 3 4 only
+prim,PIC,prims.c,partial,functions 1 to 5 (room picture 1 without the dissolve; girl picture 2 to 5 in girlwin.c) and 8 to 19 done; 6 and 7 (horizontal lines) done; 20 only for table 0 (the only one the scripts use)
+prim,PARC,prims.c,full,"functions 1..11 (1 child load/run, 2 child call, 3 buffer, 4 timer wait, 5 11 sound board check, 6 EMS check, 7 8 nothing, 9 ten key, 10 mouse wait)"
 prim,MUSIC,game.c,full,1 2 6 8 (6 = sound effects of PM2EFC.EFC, FM backend only); 0 3 4 5 7 11 need nothing here; not compiled
 prim,GOLDADD,game.c,full,the unimplemented note is only an error guard
 prim,STRCOPY,game.c,full,the unimplemented note is only an error guard
 prim,PALET_SET,game.c,full,palette table read from PM2.EXE; the unimplemented note is only an error guard
-asm,PM2/KOSO4/WIDFULL.ASM,mainscr.c,partial,frames 1 2 50 100; gold figure (PT_P_UNIT) missing
-prim,WWFRAME,mainscr.c,partial,frames 1 2 50 100; gold figure missing
+asm,PM2/KOSO4/WIDFULL.ASM,mainscr.c,full,frames 1 2 50 100 incl. gold figure (PT_P_UNIT)
+prim,WWFRAME,mainscr.c,full,frames 1 2 50 100 incl. gold figure
 asm,PM2/KOSO6/PARAMETR.ASM,pcalc.c,partial,PARA_CLEAR only (CLENDER 14); parameter windows and the data layout of PARAMETR.ASM are not ported
 asm,PM2/KOSO6/PARAEDIT.ASM,items.c,full,all routines: item install / kill / search, equip set / clear / change, effect programs; ITEM_INST ITEM_KILL ITEM_SRCH GOLDSUB GOLDSUB2 GOLDCMP bound; not compiled
-asm,PM2/KOSO4/WIDGRAP.ASM,wingrp.c,partial,graph / gold / profile / proportion / status windows with handles and update tables; icon window (WIDGR_ARMS) not done; not compiled
-asm,PM2/KOSO4/WIDFREAM.ASM,wingrp.c,partial,only the graph / gold / profile / proportion / status frame routines and colours; select / multi-item / disk / schedule frames and corner ornaments not done
+asm,PM2/KOSO4/WIDGRAP.ASM,wingrp.c,partial,graph / gold / profile / proportion / status windows with handles and update tables; icon window (WIDGR_ARMS) not done
+asm,PM2/KOSO4/WIDFREAM.ASM,wingrp.c,partial,only the graph / gold / profile / proportion / status frame routines and colours; select / multi-item / disk / schedule frames not done; corner ornaments (WID_KAZARI) done in wingrp_kazari, used by itemwin.c and dsksel.c
 prim,GR_F,wingrp.c,partial,functions 1 3 5 6 exact; face functions 2 and 4 use the SSFACE frame if readable
 prim,MOD,util.c,full,signed remainder; divisor 0 gives 0
 prim,STRSTACK,util.c,full,handle in the temporary string ring; the 2048 byte full answer (AX=1) never happens
@@ -37,44 +37,45 @@ prim,WAITU,util.c,full,waits for CIRCLE CROSS or START instead of a mouse button
 prim,SLCTBAK,util.c,full,bank number only remembered; the native select window has no background bank
 asm,PM2/KOSO4/WIDSCHED.ASM,schedule.c,full,window open / close / set icon; frame art and pictures read from the libraries
 asm,PM2/KOSO5/ICON.ASM,schedule.c,partial,ICON_PUT for the schedule window only; icons 88..97 (ICON88 bank) not in the data set
-asm,PM2/KOSO4/TALKER.ASM,txfeed.c,partial,"feed timer only: CHARPUT wait, TKTWAIT, TKTWTIME, TKTCOUNT at 60 ticks/s; text layout and scrolling are done by prims.c from WIDTEXT geometry, demo mode 55 not ported; not compiled"
-prim,TXF,game.c,partial,"functions 1 2 3 7 9 10 11 12 done (feed timer in txfeed.c); 4 (kanji packing) 5 6 8 (face only) not done"
-prim,PRICON,iconwin.c,full,"icon parameter window (WIDGR_ARMS / WID_ICON_OPEN of WIDGRAP.ASM, WID_FRAME_ICON_PARA of WIDFREAM.ASM); ICON numbers 88..97 draw nothing (no ICON88 file); not compiled into the game"
-asm,PM2/KOSO11/WIDDATSL.ASM,dsksel.c,full,"data select window of DSKTOOL (PARC(2,2..9)): open close item set / show header select print side menu lines; pad instead of mouse, gold frame from wingrp.c without corner ornaments; not compiled into the game"
+asm,PM2/KOSO4/TALKER.ASM,txfeed.c,partial,"feed timer only: CHARPUT wait, TKTWAIT, TKTWTIME, TKTCOUNT at 60 ticks/s; text layout and scrolling are done by prims.c from WIDTEXT geometry, demo mode 55 not ported"
+prim,TXF,game.c,full,functions 1..12 (feed timer in txfeed.c); 4 KANJITUME is a real no-op for ASCII text; 5 6 8 face only windows via wingrp_txf_face
+prim,PRICON,iconwin.c,full,"icon parameter window (WIDGR_ARMS / WID_ICON_OPEN of WIDGRAP.ASM, WID_FRAME_ICON_PARA of WIDFREAM.ASM); ICON numbers 88..97 draw nothing (no ICON88 file)"
+asm,PM2/KOSO11/WIDDATSL.ASM,dsksel.c,full,"data select window of DSKTOOL (PARC(2,2..9)): open close item set / show header select print side menu lines; pad instead of mouse, gold frame from wingrp.c with corner ornaments (set 12)"
 prim,TXSYU,prims.c,full,"guardian star face in the text window (WID_TEXT_FACESYUGO / PT_FACE_SYUGO: F187..F196 of FG.LBX); written, syntax checked"
 prim,CVT_LENGTH,helpers.c,full,"English build only; read from PM2.EXE machine code: cm to inches (x39/100) when PM2.CNF has UNITS = 1, else unchanged"
 prim,CVT_WEIGHT,helpers.c,full,"English build only; read from PM2.EXE machine code: kg to pounds (x221/100) when PM2.CNF has UNITS = 1, else unchanged"
 prim,CK_LVL,helpers.c,full,BBC_CK_LVL of BBCTOOL.ASM
 prim,CK_GUARA,helpers.c,full,BBC_CK_GUARA and CK_GUARA_PARSENT of BBCTOOL.ASM
 prim,STRLEN,helpers.c,full,BBC_STRLEN over STRLENSPZ (KOSO2/STRINGS.ASM)
-prim,TXTSZ,helpers.c,full,"mode only checked: the port's text buffer has no segment limit"
-prim,FREE,helpers.c,full,"debug print of memory use; does nothing here"
-prim,XDBG,helpers.c,partial,"1 and 2 (demo flags, demo mode is not ported) and 3 4 6 7 (debug aids) do nothing; 5 answers normal"
-asm,PM2/KOSO4/WIDPROF.ASM,profwin.c,full,"profile window WWPROF 1..8 with the PT_PROFILE_* / PT_RPGPROF_* / PUT_NUMBER / PUT_MIDNUM routines of PICTUER.ASM; guardian star icon (ICON88) not in the data set; not compiled"
-prim,WWPROF,profwin.c,full,"functions 1..8; star icon missing (ICON88)"
-asm,PM2/KOSO4/WIDIVENT.ASM,ivent.c,full,"event picture window: open / close / locate / select-bank variants; frame FRM03 / FRM04 via PT_MINI_FRAME; not compiled into the game"
-prim,WWIVENT,ivent.c,full,"functions 1..7 (BBCTOOL3.ASM); bank numbers limited to 0..31; not compiled into the game"
-asm,PM2/KOSO4/WIDGIRL.ASM,girlwin.c,full,"girl picture: direct / draw / wall / face only / smooth, body and dress checks; no dissolve or fade; not compiled into the game"
-prim,WWGIRL,girlwin.c,full,"functions 1..8 (BBCTOOL3.ASM) with the PT_GIRL_* composition of PICTUER.ASM; OVLAP dissolve and FEDOUT/FEDIN not done; not compiled into the game"
-asm,PM2/KOSO9/MAINLP.ASM,namein.c,full,"new-game input flow: family name, daughter name, birthdays, father age, blood type, PARAWRITE results; pad instead of mouse; not compiled into the game"
+prim,TXTSZ,helpers.c,full,mode only checked: the port's text buffer has no segment limit
+prim,FREE,helpers.c,full,debug print of memory use; does nothing here
+prim,XDBG,helpers.c,full,5 answers normal (no demo mode); 1 2 3 4 6 7 9 are debug aids of the developer build: nothing to do
+asm,PM2/KOSO4/WIDPROF.ASM,profwin.c,full,profile window WWPROF 1..8 with the PT_PROFILE_* / PT_RPGPROF_* / PUT_NUMBER / PUT_MIDNUM routines of PICTUER.ASM; guardian star icon (ICON88) not in the data set
+prim,WWPROF,profwin.c,full,functions 1..8; star icon missing (ICON88)
+asm,PM2/KOSO4/WIDIVENT.ASM,ivent.c,full,event picture window: open / close / locate / select-bank variants; frame FRM03 / FRM04 via PT_MINI_FRAME
+prim,WWIVENT,ivent.c,full,functions 1..7 (BBCTOOL3.ASM); bank numbers limited to 0..31
+asm,PM2/KOSO4/WIDGIRL.ASM,girlwin.c,full,"girl picture: direct / draw / wall / face only / smooth, body and dress checks; no dissolve or fade"
+prim,WWGIRL,girlwin.c,full,functions 1..8 (BBCTOOL3.ASM) with the PT_GIRL_* composition of PICTUER.ASM; OVLAP dissolve and FEDOUT/FEDIN not done
+asm,PM2/KOSO9/MAINLP.ASM,namein.c,full,"new-game input flow: family name, daughter name, birthdays, father age, blood type, PARAWRITE results; pad instead of mouse"
 asm,PM2/KOSO9/WIDNAME.ASM,namein.c,partial,"name keys (English letters/symbols table from NAMEIN.COM), 15 letter limit, empty name refused; no colour overlap, no forbidden-name list"
-asm,PM2/KOSO9/WIDBORTH.ASM,namein.c,partial,"12 month calendar grid and day selection; mini font replaced by 3x5 digits; guardian star text not done"
-asm,PM2/KOSO9/WIDAGE.ASM,namein.c,partial,"age 10..99 by D-pad instead of the digit pad"
-asm,PM2/KOSO9/WIDBLOOD.ASM,namein.c,full,"blood type A/B/O/AB selection"
+asm,PM2/KOSO9/WIDBORTH.ASM,namein.c,partial,12 month calendar grid and day selection; mini font replaced by 3x5 digits; the guardian star text is not a gap (DSP_SEIZA / LOC_SEIZA_* are declared in WIDBORTH.ASM and never used)
+asm,PM2/KOSO9/WIDAGE.ASM,namein.c,partial,age 10..99 by D-pad instead of the digit pad
+asm,PM2/KOSO9/WIDBLOOD.ASM,namein.c,full,blood type A/B/O/AB selection
 asm,PM2/KOSO9/NAMEIN.ASM,namein.c,full,"child shell; PARC(1,NAMEIN.COM) runs namein_run() natively"
-asm,PM2/KOSO4/WIDMULT.ASM,itemwin.c,partial,multi-item window ITEMSLCT ITEMST ITEMPRN 1..6 with pad input instead of mouse; no corner ornaments or mini font; not compiled
-prim,TXSLCT,prims.c,full,WID_TEXT_STRIME: re-select a text window as current (not a menu); not compiled
-prim,PIC8-13,vvram.c,partial,virtual VRAM rect moves / draw target swap / OVLAP dissolve; 8=screen->virt 9=virt->screen 10=virt->virt 11/12=target; not compiled
-asm,PM2/KOSO2/OVLAP.ASM,vvram.c,full,16-step dissolve mask rotation; not compiled
-prim,WWANIME,anime.c,full,"functions 1..17 (WIDANIME.ASM); planes are 640x400; not compiled"
+asm,PM2/KOSO4/WIDMULT.ASM,itemwin.c,partial,multi-item window ITEMSLCT ITEMST ITEMPRN 1..6 with pad input instead of mouse; no corner ornaments or mini font
+prim,TXSLCT,prims.c,full,WID_TEXT_STRIME: re-select a text window as current (not a menu)
+prim,PIC8-13,vvram.c,partial,virtual VRAM rect moves / draw target swap / OVLAP dissolve; 8=screen->virt 9=virt->screen 10=virt->virt 11/12=target
+asm,PM2/KOSO2/OVLAP.ASM,vvram.c,full,16-step dissolve mask rotation
+prim,WWANIME,anime.c,full,functions 1..17 (WIDANIME.ASM); planes are 640x400
 asm,PM2/KOSO4/WIDANIME.ASM,anime.c,full,not compiled
 asm,PM2/KOSO10/EDTTEXT.ASM,ending.c,full,EDT_CENTER and EDT_RIGHTCUT; breaks at a blank for the English text (assumption)
 asm,PM2/KOSO10/PRNTEXT.ASM,ending.c,partial,TX2PRN for one byte text only; no two byte characters
-prim,PALET_SETONLY,game.c,partial,"English build only; read from PM2.EXE machine code (0xC0F -> 0x305A): record into palette table BX without NORMIN. Table 0 = base palette (also shown at once if not faded); table 1 stored, EFC(14,1,0) not ported"
-asm,PM2/KOSO4/WIDTOUR.ASM,tour.c,full,"all 13 functions of the jump table, the bracket drawing, the shock flash; not compiled"
-prim,WWTOUR,tour.c,full,"functions 1 to 13; not compiled"
-asm,PM2/KOSO4/WIDMUSYA.ASM,musya.c,partial,"wrapper state machine, map parameters, day / night palette set, status / time / relocate / redraw / map set; walk, effects, shift, camp, select, map edits, palette cross fade not done; not compiled into the game"
-asm,PM2/KOSO7/MUSYAE.ASM,musya.c,partial,"function entry and ALL_LOAD folded into musya.c; the 10 step event 50 pick-up (CHK_EVENT50N) and the timer routines not done"
-asm,PM2/KOSO7/VIEWMAP.ASM,musya.c,partial,"map / attribute / bank load, view tables, chip + mask + character composition, girl chips, water swap, VIEW_D_ALL; MAP_MOVE, DIR_AJAST, effects, camp, edits, shift not done (5043 lines, about a quarter)"
-prim,WWMUSYA,musya.c,partial,"functions 1 2 3 5 8 9 10 11 12 13 15 16 17 21 22 23 24 and the palette of 18 work; 4 (effects) 14 (camp) 19 (map edits; the flags only) 20 only note; not compiled into the game"
-asm,PM2/KOSO6/PARADISK.ASM,savedata.c,full,"save / load / check of the data slots (FFDISK 1..3): the PM2/ver1.02 file read and written byte for byte; checked on 8 real DOS saves (decode, encode, and load into the script variables and save again: identical); not compiled into the game"
+prim,PALET_SETONLY,game.c,full,"English build only; read from PM2.EXE machine code (0xC0F -> 0x305A): record into palette table BX without NORMIN. Table 0 = base palette (also shown at once if not faded); table 1 stored, EFC(14,1,0) overlaps table 1 -> live palette (prims.c)"
+asm,PM2/KOSO4/WIDTOUR.ASM,tour.c,full,"all 13 functions of the jump table, the bracket drawing, the shock flash"
+prim,WWTOUR,tour.c,full,functions 1 to 13
+asm,PM2/KOSO4/WIDMUSYA.ASM,musya.c,full,"wrapper state machine, walk, effects, shift, camp, select, map edits, day / night palette; musya.c, bound from game_init; not verified in the game"
+asm,PM2/KOSO7/MUSYAE.ASM,musya.c,full,"function entry and ALL_LOAD folded into musya.c; MAP_MOVE, CHK_EVENT50N and the timers (t5 / t8) done"
+asm,PM2/KOSO7/VIEWMAP.ASM,musya.c,full,"map / attribute / bank load, view tables, chip + mask + character composition, girl chips, water swap, VIEW_D_ALL, MAP_MOVE, DIR_AJAST, effects, camp, edits, shift"
+prim,WWMUSYA,musya.c,full,"functions 1..24 (4 effects, 14 camp, 19 map edits, 20 syugo star store); musya.c, bound from game_init; not verified in the game"
+asm,PM2/KOSO6/PARADISK.ASM,savedata.c,full,"save / load / check of the data slots (FFDISK 1..3): the PM2/ver1.02 file read and written byte for byte; checked on 8 real DOS saves (decode, encode, and load into the script variables and save again: identical)"
+prim,TXCLR,prims.c,full,WID_TEXT_CLR -> TKTCLR: clear the text area and home the cursor (same as @C)

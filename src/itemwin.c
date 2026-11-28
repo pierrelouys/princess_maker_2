@@ -18,10 +18,11 @@
  * "Go back" / "More items" pair of boxes after the cancel box.
  *
  * Pad replaces the mouse: D-pad = move to the nearest box in that direction, CIRCLE = choose (the box blinks white twice,
- * 6 ticks each), CROSS = cancel (only when the cancel box is on, as the original has no other exit), L / R trigger = page.
+ * 6 ticks each), CROSS = cancel always (the original's right button, WIDMAIN_3, escapes with or without the cancel box), L / R trigger = page.
  *
  * Deviations / not verified (nothing compiled, nothing run; positions follow the source constants):
- *  - The corner ornaments (PT_FRM_KAZARI) are not drawn; nobody has ported them yet.
+ *  - The corner ornaments (KAZA_PT_NUM 4, WID_KAZARI) are drawn by wingrp_kazari() on every frame_fill, also on the small cancel /
+ *    page boxes (BOX_H high); whether the original puts them on those boxes too is not checked. Unverified: nothing was run.
  *  - The mini font is not available: gold, values and labels use the 8x16 font. Gold gets a "G" as unit mark; the label of
  *    a parameter and its value are drawn as one string ("Str +5").
  *  - The frame bottom border is at y+h-4..y+h-1 as in WIDFREAM.ASM (wingrp.c draws it 3 pixels higher).
@@ -146,14 +147,9 @@ static const int COL_BLINK[5]  = { 15, 15, 15, 15, 15 };
 
 static void frame_fill(int xc, int y, int wc, int h)        /* BASE_MLUT_FLAME: checker, then the border */
 {
-    int x, yy, x1 = xc * 8, x2 = (xc + wc) * 8 - 1;
-    for (yy = y; yy < y + h; yy++) {
-        if (yy < 0 || yy >= GFX_H) continue;
-        for (x = x1; x <= x2; x++)
-            if (x >= 0 && x < GFX_W) gfx_fb[yy][x] = (u8)(((x + yy) & 1) ? 0 : COL6);
-    }
-    gfx_dirty = 1;
+    gfx_checker(xc * 8, y, (xc + wc) * 8 - 1, y + h - 1, 0, COL6);
     gawa(xc, y, wc, h, COL_NORMAL);
+    wingrp_kazari(4, xc, y, wc, h, 15);         /* KAZA_PT_NUM 4, WID_KAZARI */
 }
 
 static void icons_open(void)
@@ -408,7 +404,7 @@ static void change_page(int delta, int *cur)
 /* the main loop; returns the ISITM value */
 static int win_select(int *chosen_slot)
 {
-    int cur = g_nslot > 0 ? 0 : -1, i, nx;
+    int cur = g_nslot > 0 ? 0 : -1, nx;
     *chosen_slot = -1;
     if (cur < 0) return -1;
     draw_slot(cur, 1);
@@ -424,10 +420,7 @@ static int win_select(int *chosen_slot)
         else if (e & PM2_BTN_LEFT) nx = nav(cur, -1, 0);
         else if (e & PM2_BTN_RIGHT) nx = nav(cur, 1, 0);
         if (nx >= 0) { draw_slot(cur, 0); cur = nx; draw_slot(cur, 1); continue; }
-        if (e & PM2_BTN_CROSS) {
-            if (!g_cancel_shown) continue;
-            for (i = 0; i < g_nslot; i++) if (g_slot[i].kind == K_CANCEL) { blink(i); return -1; }
-        }
+        if (e & PM2_BTN_CROSS) return -1;           /* WIDMAIN_3: the right button escapes whatever FLAG_CANCEL_EN says */
         if (e & PM2_BTN_CIRCLE) {
             switch (g_slot[cur].kind) {
             case K_ITEM:   blink(cur); *chosen_slot = cur; return g_page * g_per_page + cur;

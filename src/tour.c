@@ -210,19 +210,13 @@ static void entry_name_disp(int num, const char *name)
 /* BOXNOT with colour 1111b over the name box of a team, 2 pixels lower than the box (as ENTRY_TAG_BOX_SHOCK does) */
 static void box_not(int team)
 {
-    int x, y, x0, x1, y0, y1;
+    int x0, x1, y0, y1;
     if (team < 0 || team > NENT) return;
     x0 = TR_BOX_X[team] * 8;
     x1 = (TR_BOX_X[team] + BOX_XL - 1) * 8 + 7;
     y0 = TR_BOX_Y[team] * 8 + 2;
     y1 = y0 + BOX_YL - 1;
-    if (x0 < 0) x0 = 0;
-    if (y0 < 0) y0 = 0;
-    if (x1 >= GFX_W) x1 = GFX_W - 1;
-    if (y1 >= GFX_H) y1 = GFX_H - 1;
-    for (y = y0; y <= y1; y++)
-        for (x = x0; x <= x1; x++) gfx_fb[y][x] ^= 15;
-    gfx_dirty = 1;
+    gfx_box_xor(x0, y0, x1, y1, 15);
 }
 
 /* ------------------------------------------------------------------ element attributes */

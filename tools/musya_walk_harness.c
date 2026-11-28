@@ -3,7 +3,7 @@
  * RPGRUN / RPGLOP do (1 start, 2 times, 3 walk) and prints the registers it returns, then writes the screen as a PPM.
  * Build (from the repo root):
  *   gcc -std=gnu99 -Isrc -o /tmp/musya_w tools/musya_walk_harness.c src/musya.c src/fs.c src/gfx.c src/pt1.c src/gaiji.c src/font_fallback.c
- *   /tmp/musya_w data/ out.ppm [type]                                                                       (Mr Indigo) */
+ *   /tmp/musya_w data/ out.ppm [type]                                                                       */
 #include "musya.h"
 #include "bb.h"
 #include "fs.h"

@@ -74,14 +74,21 @@ void perf_audio(u32 synth_us, u32 wait_us)
  * rounding in report() makes the printed buckets add up to the printed total exactly. */
 static u32 hund(u64 us, u32 frames) { return (u32)((us + 5ull * frames) / (10ull * frames)); }
 
+#ifdef PSP
+int psp_mem_sample(u32 *total_free, u32 *top_block, u32 *in_use, u32 *arena);   /* psp/src/mem_psp.c (mallinfo + sbrk, as nh_psp) */
+#endif
+
 static void mem_text(char *b, size_t n)
 {
 #ifdef PSP
-    u32 fr = (u32)sceKernelTotalFreeMemSize();
-    u32 top = (u32)sceKernelMaxFreeMemSize();
-    struct mallinfo mi = mallinfo();
-    snprintf(b, n, "free=%u.%u MB (%u B) top_block=%u B in_use=%u B arena=%u B",
-             fr >> 20, ((fr & 0xFFFFFu) * 10u) >> 20, fr, top, (u32)mi.uordblks, (u32)mi.arena);
+    u32 fr, top, used, arena;
+    if (psp_mem_sample(&fr, &top, &used, &arena)) {         /* heap block: what malloc has left, not the partition outside it */
+        snprintf(b, n, "heap_free=%u.%u MB (%u B) top_block=%u B in_use=%u B arena=%u B | partition_free=%u KB",
+                 fr >> 20, ((fr & 0xFFFFFu) * 10u) >> 20, fr, top, used, arena, (u32)(sceKernelTotalFreeMemSize() / 1024));
+    } else {                                                /* calibration failed: kernel figures only (outside the heap block) */
+        snprintf(b, n, "heap_free=unavailable partition_free=%u KB partition_max_block=%u KB",
+                 (u32)(sceKernelTotalFreeMemSize() / 1024), (u32)(sceKernelMaxFreeMemSize() / 1024));
+    }
 #else
     b[0] = 0;
     (void)n;

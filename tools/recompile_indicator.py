@@ -17,7 +17,7 @@ Everything is static analysis of the source tree; nothing is compiled or run.
 
 Reading it: the script half only counts scripts that are WIRED (they can actually run in the port). An unwired
 script counts 0 however complete its primitives are. So the number rises by wiring in more scripts and by closing
-the gaps inside the wired ones, which is also the order of work (docs/AGENTS.md, "Priorities"). The partial = 0.5
+the gaps inside the wired ones, which is also the order of work (docs/WORKFLOW.md, "Priorities"). The partial = 0.5
 rule is coarse: a primitive counts as partial for every call, even when the wired scripts only use the functions
 of it that exist (PIC and PARC are like that today: see "Gaps inside the wired scripts" in the report).
 """
@@ -146,7 +146,7 @@ def report(m: dict) -> str:
          'Static analysis of the source tree (`tools/recompile_indicator.py`); nothing is compiled or run by the indicator.', '',
          'How to read it: only wired scripts (the ones that can run in the port, `WIRED` in `src/prims.c`) count in the '
          'script half; an unwired script counts 0 however complete its primitives are. The number moves by wiring in more '
-         'scripts and by closing the gaps inside the wired ones, in that order of priority (`docs/AGENTS.md`, Priorities).', '',
+         'scripts and by closing the gaps inside the wired ones, in that order of priority (`docs/WORKFLOW.md`, Priorities).', '',
          '## Scripts', '',
          f"Wired into the port: {len(m['per_script'])} of {len(m['calls'])} scripts "
          f"({sum(v[0] for v in m['per_script'].values()):,} of {m['total']:,} calls). "

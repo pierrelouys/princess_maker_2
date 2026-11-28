@@ -28,12 +28,7 @@ static u32 g_last_us;
 
 static void paint_interior(void)
 {
-    int x, y;
-    for (y = WY + 3; y <= WY + WH - 4; y++) {
-        u8 *row = gfx_fb[y];
-        for (x = WX + 3; x <= WX + WW - 4; x++) row[x] = (u8)(((x ^ y) & 1) ? 1 : 0);
-    }
-    gfx_dirty = 1;
+    gfx_checker(WX + 3, WY + 3, WX + WW - 4, WY + WH - 4, 1, 0);
 }
 
 static void paint_frame(void)

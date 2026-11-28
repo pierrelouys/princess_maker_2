@@ -13,6 +13,7 @@
  *    comma: weight <= 3 / <= 5). From the 13th line on, the view scrolls up 23 rows in 5 steps of 3 ticks before the line is
  *    drawn on the bottom row. The text goes to plane 1 of the screen only (bit value 2); the picture's palette makes it readable.
  *  - 19 sets how many lines 18 shows.
+ *  - 13 prints the buffer into a 320 x 1630 virtual plane, 12 scrolls a window of it onto screen plane 1 (staff roll, see below).
  * Deviations
  *  - The original cuts a line exactly at `width` bytes. The English texts are long lines meant to wrap, so a piece ends at the
  *    last blank within the width when there is one (a word is cut only when it is longer than the width). This is an assumption
@@ -22,6 +23,8 @@
  *  - At most 64 lines are shown (the virtual plane holds 1000 rows = 43 lines of 23).
  * Not verified: nothing compiled or run; palette and position of the text were not looked at on screen.
  */
+#include <stdlib.h>
+#include <string.h>
 #include "ending.h"
 #include "gfx.h"
 #include "log.h"
@@ -37,10 +40,16 @@ enum {
 static int g_tx = 5, g_ty = 152, g_lh = 22;      /* function 5 and 11 */
 static int g_line_cnt = 10;                      /* function 19 */
 
-void ending_note(int fn, int sub, int p1)
+/* function 9 / 10 (ROLL_WTIME1, ROLL_COUNT, ROLL_STEP / ROLL_V_PNT_X, _Y, _V_SIZ_X, _Y): the scroll of function 12 */
+static int g_rl_wait = 4, g_rl_count = 100, g_rl_step = 2;
+static int g_rl_x = 10, g_rl_y = 140, g_rl_sx = 60, g_rl_sy = 200;
+
+void ending_note(int fn, int sub, int p1, int p2, int p3)
 {
     if (fn == 5)  { g_tx = sub; g_ty = p1; }
     if (fn == 11) g_lh = sub;
+    if (fn == 9)  { g_rl_wait = sub; g_rl_count = p1; g_rl_step = p2; }
+    if (fn == 10) { g_rl_x = sub; g_rl_y = p1; g_rl_sx = p2; g_rl_sy = p3; }
 }
 
 /* ------------------------------------------------------------------ EDT_CENTER / EDT_RIGHTCUT */
@@ -141,19 +150,21 @@ static int cell_weight(const u8 *plane, int sx, int sy, int rows)
 }
 
 /* copy a plane rectangle to screen plane 1: glyph pixels clear bit 1, the rest sets it (white virtual plane, black text) */
+static void blit_s(const u8 *plane, int stride, int rows, int sx, int sy, int w, int h, int dx, int dy)
+{
+    /* rows of the plane that exist go with their pixels, rows above/below it count as empty (bit 1 set) */
+    int r0 = 0, r1 = h;
+    if (sy < 0) r0 = -sy;
+    if (sy + h > rows) r1 = rows - sy;
+    if (r1 < r0) r1 = r0;
+    if (r0 > 0) gfx_bits_put(NULL, 0, w, r0, dx, dy, 2, 0, 2);
+    if (r1 > r0) gfx_bits_put(plane + (size_t)(sy + r0) * (size_t)stride + (size_t)sx, stride, w, r1 - r0, dx, dy + r0, 2, 0, 2);
+    if (h > r1) gfx_bits_put(NULL, 0, w, h - r1, dx, dy + r1, 2, 0, 2);
+}
+
 static void blit(const u8 *plane, int rows, int sx, int sy, int w, int h, int dx, int dy)
 {
-    int r, c;
-    for (r = 0; r < h; r++) {
-        int py = sy + r, y = dy + r;
-        if (y < 0 || y >= GFX_H) continue;
-        for (c = 0; c < w; c++) {
-            int x = dx + c, g = (py >= 0 && py < rows) ? plane[(size_t)py * PLANE_W + (size_t)(sx + c)] : 0;
-            if (x < 0 || x >= GFX_W) continue;
-            gfx_fb[y][x] = (u8)((gfx_fb[y][x] & ~2) | (g ? 0 : 2));
-        }
-    }
-    gfx_dirty = 1;
+    blit_s(plane, PLANE_W, rows, sx, sy, w, h, dx, dy);
 }
 
 static void typewriter(void)
@@ -201,6 +212,63 @@ static void typewriter(void)
     free(plane);
 }
 
+/* ------------------------------------------------------------------ functions 13 / 12: staff roll */
+
+/* ENDTEXT3GET (13, sub 1..3 = ARA006 / 007 / 008): the edit buffer is printed into a tall virtual plane 40 byte columns (320
+ * pixels) wide, box colour 15 first, characters 16x16 in colour 0, OR type, from the position of function 5 with the line height of
+ * function 11. The plane is 1630 rows (1290 for sub 2). ENDTEXT3N (12, sub) then runs VRMSCROLL: count times, wait `wait` ticks,
+ * copy the plane window (0, y1, size_x * 8, size_y) to (point_x * 8, point_y) of screen plane 1 (bit value 2: glyph pixels
+ * clear it, the rest set it, as the typewriter does), then y1 += step. y1 starts at 0. */
+enum { ROLL_W = 40 * 8 };
+static u8 *g_roll_plane[3];
+static int g_roll_rows[3];
+
+static void roll_get(int sub)
+{
+    int idx = sub == 2 ? 1 : (sub == 3 ? 2 : 0), rows = sub == 2 ? 1290 : 1630;
+    int n, i = 0, row = 0, lh = g_lh > 0 ? g_lh : 22;
+    const char *s;
+    char line[STRBUFLEN * 2 + 8];
+    free(g_roll_plane[idx]);
+    g_roll_plane[idx] = (u8 *)calloc((size_t)rows * ROLL_W, 1);
+    g_roll_rows[idx] = g_roll_plane[idx] ? rows : 0;
+    if (!g_roll_plane[idx]) return;
+    host_edit_expand();
+    s = host_edit_get(&n);
+    while (i <= n) {
+        int j = i, len;
+        while (j < n && s[j] != '\n') j++;
+        len = j - i;
+        if (len > (int)sizeof(line) - 1) len = (int)sizeof(line) - 1;
+        memcpy(line, s + i, (size_t)len);
+        line[len] = 0;
+        if (len) gfx_text_mask(g_tx * 8, g_ty + row * lh, line, g_roll_plane[idx], ROLL_W, rows);
+        row++;
+        if (j >= n) break;
+        i = j + 1;
+    }
+}
+
+/* The schedule is absolute (step n at start + n * wait ticks), like telop_scroll in prims.c: a late frame skips steps instead of
+ * delaying the rest. START ends the roll. */
+static void roll_scroll(int sub)
+{
+    int idx = sub == 2 ? 1 : (sub == 3 ? 2 : 0), done = 0, wait = g_rl_wait > 0 ? g_rl_wait : 1;
+    int w = g_rl_sx * 8;
+    u32 t0 = plat_ticks60();
+    if (!g_roll_plane[idx]) return;
+    if (w > ROLL_W) w = ROLL_W;
+    while (done < g_rl_count) {
+        int due = (int)((plat_ticks60() - t0) / (u32)wait);
+        if (due > g_rl_count) due = g_rl_count;
+        if (due > done) {
+            done = due;
+            blit_s(g_roll_plane[idx], ROLL_W, g_roll_rows[idx], 0, (done - 1) * g_rl_step, w, g_rl_sy, g_rl_x * 8, g_rl_y);
+        }
+        if (prims_wait_ticks(1)) break;
+    }
+}
+
 /* ------------------------------------------------------------------ dispatch */
 
 int ending_run(int fn, int sub)
@@ -211,6 +279,8 @@ int ending_run(int fn, int sub)
     case 6:  edit_reflow(sub, 1); return 1;
     case 8:  edit_reflow(sub, 0); return 1;
     case 18: typewriter();       return 1;
+    case 12: roll_scroll(sub);   return 1;
+    case 13: roll_get(sub);      return 1;
     case 19: g_line_cnt = sub < 0 ? 0 : (sub > MAX_LINES ? MAX_LINES : sub); return 1;
     default: return 0;
     }

@@ -1,4 +1,4 @@
-/* util.h - small script utility primitives of KOSO/BBCTOOL.ASM and KOSO/BBCTOOL3.ASM (owned by Mr Yellow).
+/* util.h - small script utility primitives of KOSO/BBCTOOL.ASM and KOSO/BBCTOOL3.ASM.
  *
  * Bound from its own table: MOD, IRAND999X, IRNDPAR, VALSTR, BORTHDAYSTR, WAITU, SLCTBAK, STRSTACK.
  * (RANDAM, IRAND2, P1X100 stay in game.c.)

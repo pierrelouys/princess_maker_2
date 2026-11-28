@@ -15,6 +15,7 @@
 #include "vvram.h"
 #include "wingrp.h"
 #include "game.h"
+#include "mainscr.h"
 #include "symtab.h"
 #include "loadscr.h"
 #include "music.h"
@@ -33,9 +34,48 @@ static int g_ok;            /* CROSS/CIRCLE pressed: ends a text pause early */
 static u32 g_t1;            /* TIMER1 deadline in 1/60 s ticks */
 static unsigned g_start_n;  /* START presses seen by poll() (the text feed looks for a new one) */
 
+/* EFC(24) / EFC(25) = PLTINT_P567_ON / _OFF (KOSO2/PLTEFC.ASM, OPENING only): colours 5, 6, 7 (hue 220, contrast 20) have their
+ * brightness stepped by -3, -3, +3 on every V-sync, each reversing when its counter (10, 3, 7 at the start; 10 after a
+ * reversal) runs out, and are rewritten at once. The V-sync interrupt is a time-driven step here: p567_tick() runs the missed
+ * ticks, from poll() (every loop that waits). The state is kept between ON calls, as the original's data is. */
+static int g_p567_on;
+static int g_p567_bri[3] = { 100, 79, 79 }, g_p567_step[3] = { -3, -3, 3 }, g_p567_cnt[3] = { 10, 3, 7 };
+static u32 g_p567_t;
+
+static void p567_set(void)
+{
+    int i;
+    for (i = 0; i < 3; i++) {
+        int b = g_p567_bri[i];
+        gfx_palette_entry(5 + i, 220, 20, b < 0 ? 0 : b > 100 ? 100 : b);
+    }
+    gfx_dirty = 1;
+}
+
+static void p567_tick(void)
+{
+    u32 now = plat_ticks60();
+    int n = (int)(now - g_p567_t), i;
+    g_p567_t = now;
+    if (!g_p567_on) return;
+    if (n > 60) n = 60;
+    if (n <= 0) return;
+    while (n-- > 0) {
+        for (i = 0; i < 3; i++) {
+            g_p567_bri[i] += g_p567_step[i];
+            if (--g_p567_cnt[i] <= 0) { g_p567_step[i] = -g_p567_step[i]; g_p567_cnt[i] = 10; }
+        }
+    }
+    p567_set();
+}
+
+static void p567_on(void) { p567_set(); g_p567_t = plat_ticks60(); g_p567_on = 1; }
+static void p567_off(void) { g_p567_on = 0; }
+
 static void poll(void)
 {
     u32 e;
+    p567_tick();
     plat_frame();
     e = plat_pressed();
     if (e & PM2_BTN_START) { g_skip = 1; g_start_n++; }
@@ -141,6 +181,22 @@ static void p_PTMF(void)
     if (p) gfx_put(p, (p->xb + R_AX) * 8, p->y + R_BX, 1);
 }
 
+/* PTMFX(x,y,rec,xx,yy,sizex,sizey) = PP_PTMFX (BBCTOOL3.ASM): PTMF with a put window (C1PLSVIW / PT_MASK_PTF / C1PLSVWS).
+ * Placement as PTMF (offset from the record's origin); the window is the part xx (byte columns), yy, sizex (bytes), sizey of the
+ * record. Reading of the source comment; the units of the window were not confirmed against a run. */
+static void p_PTMFX(void)
+{
+    const Pat *p;
+    int dx, dy, clip[4];
+    loadscr_release();
+    p = bank_rec_pat(cur_bank(), R_CX);
+    if (!p) return;
+    dx = (p->xb + (s16)R_AX) * 8; dy = p->y + (s16)R_BX;
+    clip[0] = dx + (s16)R_DX * 8;           clip[1] = dy + (s16)R_SI;
+    clip[2] = clip[0] + (s16)R_DI * 8 - 1;  clip[3] = clip[1] + (s16)R_BP - 1;
+    gfx_put_clip(p, dx, dy, 1, clip);
+}
+
 /* PTPLT(rec,table): palette record -> active palette */
 static void p_PTPLT(void)
 {
@@ -175,7 +231,31 @@ static void ramp(int l0, int w0, int l1, int w1, int frames)
 }
 
 /* the start-up window (loadscr.h) stays until the script draws something */
-static void p_GRPCLS(void) { if (loadscr_held()) return; win_flush_all(); gfx_clear(0); }
+/* The title screen (PARAINIT, after its full-screen black box) is laid out for the 640x480 original; here the bars sit inside
+ * the 400 lines and the title's text and menu move up by MAINSCR_TITLE_DY. Ends with the next GRPCLS. */
+static int g_title;
+static int in_title_script(void) { const char *n = bb_script_name(); return n && strcmp(n, "PARAINIT") == 0; }
+static int title_dy(void) { return (g_title && in_title_script()) ? MAINSCR_TITLE_DY : 0; }
+
+static void p_GRPCLS(void) { if (loadscr_held()) return; g_title = 0; win_flush_all(); gfx_clear(0); }
+
+/* EFC(14,start,end) = PLTOL (KOSO2/PLTEFC.ASM): the screen takes palette table `start` at once and fades to table `end` in
+ * 16 steps. Table 0 is the live palette (what PTPLT(rec,0) set before), table 1 the one PALET_SETONLY(rec,1) stored
+ * (EETN03/04/07/08/09: ENDPALET rec 0 -> rec 2). Only 1 -> 0 is used by the scripts. */
+static void efc_palfade(void)
+{
+    const u8 (*src)[3] = game_paltab1();
+    u8 to[16][3], cur[16][3];
+    int i, c, k;
+    if (R_BX != 1 || R_CX != 0 || !src) { bb_note_unimplemented("EFC(14):tables"); return; }
+    memcpy(to, gfx_palette_get(), sizeof to);
+    for (i = 1; i <= 16; i++) {
+        for (c = 0; c < 16; c++) for (k = 0; k < 3; k++) cur[c][k] = (u8)(src[c][k] + (to[c][k] - src[c][k]) * i / 16);
+        gfx_palette_set(cur);
+        poll();
+    }
+    set_fade(256, 0);
+}
 
 static void p_EFC(void)
 {
@@ -193,7 +273,15 @@ static void p_EFC(void)
     case 10: ramp(256, 0, 128, 0, 16); break;                  /* 50% down */
     case 16: set_fade(256, 0); break;                          /* normal colour */
     case 17: set_fade(128, 0); break;                          /* 50% down, instant */
-    default: break;     /* 5,6,11-15,18-25: palette animation effects, not implemented */
+    case 14: efc_palfade(); break;                             /* palette overlap: table 1 -> table 0 */
+    /* 20..23 are timer-interrupt fades in the original (the script goes on while they run); here they run at once */
+    case 20: ramp(g_level, g_white, 0, 0, 16); break;          /* fade out */
+    case 21: ramp(0, 0, 256, 0, 16); break;                    /* fade in */
+    case 22: ramp(256, 256, 256, 0, 16); break;                /* white in */
+    case 23: ramp(256, 0, 256, 256, 16); break;                /* white out */
+    case 24: p567_on(); break;                                 /* colours 5, 6, 7 pulse (OPENING) */
+    case 25: p567_off(); break;
+    default: break;     /* 5,6,11-13,15,18,19: palette animation effects; no script of the English data set calls them */
     }
 }
 
@@ -208,24 +296,45 @@ static void p_PIC(void)
         girlwin_pic(R_AX, R_BX);
         break;
     case 15:    /* standard text: x in 8-pixel columns, y in pixels (size and type of PIC(16) are not used yet) */
-        gfx_text(R_BX * 8, R_CX, bb_str((u16)R_SI), g_pic_color, 0);
+        gfx_text(R_BX * 8, R_CX + title_dy(), bb_str((u16)R_SI), g_pic_color, 0);
         break;
     case 16:    /* standard text setup: colour, size, type */
         g_pic_color = R_BX & 15;
         break;
     case 18:    /* BOX x1,y1,x2,y2,color; x in byte columns, bounds inclusive */
         gfx_box(R_BX * 8, R_CX, R_DX * 8 + 7, R_SI, R_DI);
+        if (R_BX == 0 && R_CX == 0 && R_DX >= 79 && R_SI >= 393 && in_title_script()) {
+            g_title = 1;                    /* the title's clear box: now the bars */
+            mainscr_title_bars();
+        }
         break;
     case 19:    /* palette set: code,hue,contrast,brightness. A real palette write: it ends a fade-out or
                  * white-out left by EFC, like PALET_SET (OPENING sets the text colours after EFC(1)) */
         gfx_palette_entry(R_BX, R_CX, R_DX, R_SI);
         set_fade(256, 0);
         break;
+    case 6: case 7: {   /* PICTUR_06N / 07N = DLINEHBT / DLINEH (KOSO2/VGAHVLIN.ASM): horizontal line from x BX to x CX (dots, either order,
+                         * both ends included) at y DX, SI rows thick going down, colour DI. 6 is dotted: BP is the 8 dot pattern (MSB = the
+                         * leftmost dot of every aligned byte); only dots with the bit set are drawn, the others stay as they were */
+        int xa = (u16)R_BX, xb = (u16)R_CX, y = (s16)R_DX, w = (s16)R_SI, col = R_DI & 15, x, r;
+        if (xa > xb) { int t = xa; xa = xb; xb = t; }
+        for (r = 0; r < w; r++) {
+            if (R_AX == 7) gfx_hline(xa, xb, y + r, col);
+            else for (x = xa; x <= xb; x++) if (((u8)R_BP << (x & 7)) & 0x80) gfx_box(x, y + r, x, y + r, col);
+        }
+        break;
+    }
     case 8: case 9: case 10: case 11: case 12: case 13:
         vvram_pic(R_AX);
         break;
     case 17:    /* WID_FLAME_USER: frame type 1 = BASE_FLAME at x (columns), y (pixels), size in columns / pixels; other types draw nothing */
         if (R_BX == 1) wingrp_frame_normal(R_CX, R_DX, R_SI, R_DI);
+        break;
+    case 20:    /* PICTUR_20N -> C1PL1PUT (KOSO2/PLTSET.ASM): set one colour of a palette table: BX table, CX colour number,
+                 * DX hue, SI contrast, DI brightness. Only table 0 (the live palette) exists here; the table is changed without
+                 * showing it (no set_fade), the EESTAF loop blacks out footprint colours 1..6 while the screen is faded */
+        if (R_BX == 0) gfx_palette_entry(R_CX & 15, R_DX, R_SI, R_DI);
+        else bb_note_unimplemented("PIC(20):table");
         break;
     case 14:    /* PICTUR_14N only sets WD_GIRL_AGE / WD_FACE_GIRL and builds the face file name; nothing is drawn here */
         break;
@@ -366,20 +475,17 @@ static void telop_put(int xb, int y, int rec)
 /* VRMSCROLL: the virtual plane moves up through the window; it lands in bit 3 of the screen. */
 static void telop_draw(int src)
 {
-    int vx = g_vx * 8, w = g_vsx * 8, i, c;
+    int vx = g_vx * 8, w = g_vsx * 8, i0 = 0, i1 = g_vsy;
     if (w > VV_W) w = VV_W;
     if (vx + w > GFX_W) w = GFX_W - vx;
     if (w <= 0) return;
-    for (i = 0; i < g_vsy; i++) {
-        int sy = src + i, dy = g_vy + i;
-        u8 *d;
-        const u8 *s;
-        if (dy < 0 || dy >= GFX_H || sy < 0 || sy >= VV_H) continue;
-        d = &gfx_fb[dy][vx];
-        s = g_vv[sy];
-        for (c = 0; c < w; c++) d[c] = (u8)((d[c] & 7) | (s[c] ? 8 : 0));
-    }
-    gfx_dirty = 1;
+    /* rows whose source (virtual plane) and destination (screen) both exist */
+    if (src + i0 < 0) i0 = -src;
+    if (g_vy + i0 < 0) i0 = -g_vy;
+    if (src + i1 > VV_H) i1 = VV_H - src;
+    if (g_vy + i1 > GFX_H) i1 = GFX_H - g_vy;
+    if (i1 <= i0) return;
+    gfx_bits_put(&g_vv[src + i0][0], VV_W, w, i1 - i0, vx, g_vy + i0, 8, 8, 0);   /* d = (d & 7) | (s ? 8 : 0) */
 }
 
 /* The original waits g_roll_wait ticks, then draws the next step, count times. The schedule here is
@@ -447,7 +553,6 @@ static int cmd_window(void)
         g_cmd_loaded = 1;
     }
     sel = CMD_GRID[g_cmd_row][g_cmd_col];
-    if (g_cmd_off[sel]) { g_cmd_row = 2; g_cmd_col = 0; sel = 0; }
     memset(&back, 0, sizeof(back));
     gfx_get(&back, CMD_X, CMD_Y0, 160, 160);
     cmd_paint(sel);
@@ -463,13 +568,11 @@ static int cmd_window(void)
             if (e & PM2_BTN_RIGHT) nc = (nc + 1) % 4;
         }
         if (nr != g_cmd_row || nc != g_cmd_col) {
-            ns = CMD_GRID[nr][nc];
-            if (!g_cmd_off[ns]) {
-                g_cmd_row = nr; g_cmd_col = nc; sel = ns;
-                cmd_paint(sel);
-            }
+            ns = CMD_GRID[nr][nc];                       /* greyed buttons can hold the cursor too */
+            g_cmd_row = nr; g_cmd_col = nc; sel = ns;
+            cmd_paint(sel);
         }
-        if (e & PM2_BTN_CIRCLE) done = sel;
+        if ((e & PM2_BTN_CIRCLE) && !g_cmd_off[sel]) done = sel;   /* a greyed button cannot be chosen */
     }
     gfx_put(&back, CMD_X, CMD_Y0, 0);
     pat_free(&back);
@@ -496,7 +599,7 @@ static void dsk_run(void)
     case 201: R_BX = 1; break;                                /* user disk present */
     case 202: case 203: break;                                /* set / make user disk: nothing to do */
     case 2: dsksel_open(); break;                             /* data select window: open, close, item set / show, header, */
-    case 3: dsksel_close(); break;                            /* select, text, side menu lines (dsksel.c, Mr Teal). The      */
+    case 3: dsksel_close(); break;                            /* select, text, side menu lines (dsksel.c). The      */
     case 4: dsksel_set((s16)R_CX, (u16)R_DX, (u16)R_SI, (u16)R_DI, (u16)R_BP, dsk_str(7, R_ES)); break;   /* argument slots: BX = */
     case 5: dsksel_show((s16)R_CX); break;                    /* PARC's 2nd argument is the function, the rest are MAINLP's    */
     case 6: dsksel_header(dsk_str(2, R_CX), dsk_str(3, R_DX), dsk_str(4, R_SI)); break;   /* BX CX DX SI DI BP */
@@ -523,7 +626,7 @@ static void child_run(void)
 {
     int fn = R_BX, sub = R_CX, p1 = R_DX, p2 = R_SI, p3 = R_DI;
     if (g_child_dsk) { dsk_run(); return; }
-    ending_note(fn, sub, p1);                             /* keeps the text position and line height ending.c needs */
+    ending_note(fn, sub, p1, p2, p3);                             /* keeps the text position and line height ending.c needs */
     if (ending_run(fn, sub)) { R_BX = 0; return; }        /* 3, 4, 6, 8, 18, 19: the edit buffer functions (ending.c) */
     switch (fn) {
     case 5:  g_tx = sub; g_ty = p1; break;                /* text position */
@@ -555,6 +658,13 @@ static void p_PARC(void)
         R_AX = g_skip ? 1 : 0;
         g_skip = 0;
         break;
+    case 5: case 11: R_AX = 1; R_BX = 1; break;          /* sound board check (M_SOUNDBORD_CHECK): FM and MIDI both offered; 11 is only in START */
+    case 6: R_AX = 0; break;                              /* EMS check: no expanded memory */
+    case 7: case 8: break;                                /* MIDI flag (void) / load everything into EMS: nothing to do */
+    case 9:                                               /* ten key check: AX key code, BX 1 HELP 2 HOME 3 PLUS 4 ESC, -1 = none */
+        R_AX = g_skip ? 0 : -1; R_BX = g_skip ? 3 : -1;   /* START = PLUS */
+        break;
+    case 10: break;                                       /* wait for the mouse buttons to be released: no mouse */
     default: R_AX = 0; R_BX = 0; break;
     }
 }
@@ -601,6 +711,10 @@ static const char *const WIRED[] = { "PARAINIT", "OPENING", "MAINEVNT", "MAINBOR
                                       "RPZ20N", "RPZ21N", "RPZ22N", "RPZ23N", "RPZ24N", "RPZ25N", "RPY01N", "RPY02N", "RPY03N", "RPY04N", "RPY05N",
                                       "RPY06N", "RPY07N", "RPY08N", "RPY09N", "EVNT028", "EVNT029", "EVNT030", "EVNT031", "EVNT032", "EVNT033",
                                       "EVNT034", "EVNT035", "EVNT047", "EVNT048", "EVNT049",
+                                      /* the work and training results RUNNING loads through a variable (TXCLR is bound) */
+                                      "JOB000", "JOB001", "JOB002", "JOB003", "JOB004", "JOB005", "JOB006", "JOB007", "JOB008", "JOB009", "JOB010", "JOB011", "JOB012", "JOB013", "JOB014",
+                                      "TRG000", "TRG001", "TRG002", "TRG003", "TRG004", "TRG005", "TRG006", "TRG007", "TRG008", "TRG009",
+                                      "SCNKYUSO", "EVNT051",
                                       NULL };
 
 static int is_wired(const char *name, size_t len)
@@ -787,22 +901,41 @@ static int win_can_face(const Win *w) { return wdef(w)->xfl >= 12; }
 static int win_tx(const Win *w) { return (w->xb + w->tox) * 8; }
 static int win_ty(const Win *w) { return w->y + w->toy; }
 
+/* BOXMCH (JI_TEXT): checker fill W_COL6 = 4 / W_COL7 = 0; x in 8-pixel columns, wc columns wide, h pixels high */
+static void win_checker(int xc, int y, int wc, int h)
+{
+    gfx_checker(xc * 8, y, (xc + wc) * 8 - 1, y + h - 1, 0, 4);
+}
+
+/* PT_MINI_FRAME: FRMnn (mask 0) or SSFACE / SSTEXT2 (mask 1, MASK_PTX) put at column xc, pixel y */
+static Bank g_frmbank;
+static void win_mini_frame(const char *name, int mask, int xc, int y)
+{
+    const Pat *p;
+    bank_clear(&g_frmbank);
+    if (load_pt1(&g_frmbank, name) != 0) return;
+    p = bank_rec_pat(&g_frmbank, 0);
+    if (p && p->pix) gfx_put(p, xc * 8, y, mask);
+}
+
+/* WID_TEXT_OPEN: type 12 has no frame; types 16..18 WID_FLAME_SYU_TEXT (PT_MINI_FRAME 6 = SSTEXT2);
+ * the others WID_FLAME_S_TEXT = BASE_FLAME (checker fill + WID_GAWA bevel, wingrp.c) */
 static void win_paint_frame(const Win *w)
 {
     const WinDef *d = wdef(w);
-    int x = w->xb * 8;
-    gfx_box(x, w->y, x + d->xl * 8 - 1, w->y + d->yl - 1, WIN_EDGE);
-    gfx_box(x + 2, w->y + 2, x + d->xl * 8 - 3, w->y + d->yl - 3, WIN_BG);
+    int t = (int)(w - g_win);
+    if (t == 12) return;
+    if (is_big(t)) win_mini_frame("SSTEXT2", 1, w->xb, w->y);
+    else wingrp_frame_normal(w->xb, w->y, d->xl, d->yl);
 }
 
-/* face frame plus the portrait (if one is loaded); redrawing it replaces the previous expression */
+/* WID_FLAME_FACE / FACEL / FACES = PT_MINI_FRAME 1 (FRM01) / 2 (FRM02, type 11) / 5 (SSFACE, types 16..18); the portrait follows */
 static void win_paint_face(const Win *w)
 {
-    const WinDef *d = wdef(w);
-    int x = w->fbx * 8;
+    int t = (int)(w - g_win);
     if (!win_can_face(w) || !w->fpos) return;
-    gfx_box(x, w->fby, x + d->xfl * 8 - 1, w->fby + d->yfl - 1, WIN_EDGE);
-    gfx_box(x + 2, w->fby + 2, x + d->xfl * 8 - 3, w->fby + d->yfl - 3, WIN_BG);
+    if (is_big(t)) win_mini_frame("SSFACE", 1, w->fbx, w->fby);
+    else win_mini_frame(t == 11 ? "FRM02" : "FRM01", 0, w->fbx, w->fby);
     if (w->fbank.npat > 0) gfx_put(&w->fbank.pat[0], w->fx * 8, w->fy, 0);
 }
 
@@ -810,7 +943,7 @@ static void win_clear_text(Win *w)
 {
     const WinDef *d = wdef(w);
     int x = win_tx(w), y = win_ty(w);
-    gfx_box(x, y, x + d->tw * 8 - 1, y + d->th - 1, WIN_BG);
+    win_checker(w->xb + w->tox, y, d->tw, d->th);          /* TEXT_CLEAR: WID_FLAME_TEXT_BOX */
     w->cx = 0; w->cy = 0; w->soft = 0; w->wn = 0;
     txfeed_count_reset();                   /* TKTCLR */
 }
@@ -819,14 +952,10 @@ static void win_clear_text(Win *w)
 static void win_scroll(Win *w)
 {
     const WinDef *d = wdef(w);
-    int x = win_tx(w), y = win_ty(w), wpx = d->tw * 8, r;
+    int x = win_tx(w), y = win_ty(w), wpx = d->tw * 8;
     if (x < 0 || x + wpx > GFX_W) return;
-    for (r = 0; r + d->step < d->th; r++) {
-        int dy = y + r, sy = y + r + d->step;
-        if (dy < 0 || sy >= GFX_H) continue;
-        memmove(&gfx_fb[dy][x], &gfx_fb[sy][x], (size_t)wpx);
-    }
-    gfx_box(x, y + d->th - d->step, x + wpx - 1, y + d->th - 1, WIN_BG);
+    if (d->th > d->step) gfx_copy(GFX_CUR, x, y + d->step, GFX_CUR, x, y, wpx, d->th - d->step);
+    win_checker(w->xb + w->tox, y + d->th - d->step, d->tw, d->step);   /* TEXT_SCROLL: WID_FLAME_TEXT_BOX */
 }
 
 static void win_newline(Win *w, int soft)
@@ -1060,7 +1189,7 @@ static void p_TXGIRL(void)
 /* TXSYU(syugo): the guardian star's face in the text window. PICTUER.ASM PT_FACE_SYUGO builds the file name
  * "F1xx" with xx = 87 + syugo (0 sun, 1 moon, 2 Mars, 3 Mercury, 4 Jupiter, 5 Venus, 6 Saturn, 7 Uranus,
  * 8 Neptune, 9 Pluto), so F187..F196 (FG.LBX). WID_TEXT_FACESYUGO puts it in the face frame like TXGIRL.
- * The source does not range check; here a value outside 0..9 is ignored. (Mr Teal) */
+ * The source does not range check; here a value outside 0..9 is ignored. */
 static void p_TXSYU(void)
 {
     int star = R_AX;
@@ -1071,6 +1200,9 @@ static void p_TXSYU(void)
 }
 
 static void p_TXT(void) { const char *s = bb_str((u16)R_SI); win_puts(s, (int)strlen(s)); }
+/* TXCLR = WID_TEXT_CLR -> TKTCLR (BBCTOOL3.ASM): clear the text area, cursor home, typing counter zero. Same as the @C code. */
+static void p_TXCLR(void) { host_direct('C'); }
+
 static void p_TXA(void)
 {
     const char *s = game_strvar(bb_arg_addr(0));      /* a STRCOPY text buffer, else a string handle */
@@ -1088,10 +1220,106 @@ void host_print_line(const u8 *s, int n)
     }
 }
 
+/* WID_TEXT_PAUSE -> MSWWAT (KOSO2/VMUSCR2.ASM): wait for a button and nothing else. No TIMER1, no START skip: the original
+ * loops until a mouse button is down (here CIRCLE or CROSS, newly pressed). While it waits it shows the original cursor
+ * images CUSDAT_ON / CUSDAT_OFF (32 x 12, four colour planes + one mask, copied from VMUSCR2.ASM) at x = frame x + width / 2 - 2
+ * columns, y = frame y + height - 8 (WID_TEXT_PAUSE), alternating every WAIT_SET = 20 ticks. VRAM_PUT: screen = (screen AND
+ * mask) OR plane. As in the original, the blink state (CURSW and the image last put) is kept between calls, the screen under
+ * the cursor is saved on entry and put back on exit. */
+#define CUS_W 32
+#define CUS_H 12
+/* per image: 4 planes of 12 lines x 4 bytes (bit 7 = leftmost pixel; plane n = colour bit n), then the mask (1 = keep screen) */
+static const u8 CUS_OFF[240] = {
+    0x00, 0x8F, 0xFC, 0x00, 0x00, 0x08, 0x00, 0x8C, 0x00, 0x04, 0x00, 0x58,
+    0x00, 0x00, 0x40, 0x30, 0x00, 0x00, 0x08, 0x60, 0x00, 0x00, 0x38, 0xC0,
+    0x00, 0x00, 0x31, 0x80, 0x00, 0x00, 0x03, 0x00, 0x00, 0x00, 0x06, 0x00,
+    0x00, 0x00, 0x08, 0x00, 0x00, 0x00, 0x10, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0xF3, 0xF3, 0xFC, 0x00, 0x3B, 0xFF, 0xB0, 0x00, 0x17, 0x87, 0x60,
+    0x00, 0x0F, 0x43, 0xC0, 0x00, 0x07, 0x0B, 0x80, 0x00, 0x03, 0x3B, 0x00,
+    0x00, 0x01, 0x32, 0x00, 0x00, 0x00, 0x84, 0x00, 0x00, 0x00, 0x78, 0x00,
+    0x00, 0x00, 0x34, 0x00, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00, 0x10, 0x00,
+    0x00, 0x83, 0xF0, 0x00, 0x00, 0xFB, 0xFF, 0xBC, 0x00, 0x77, 0x87, 0x78,
+    0x00, 0x3F, 0x43, 0xF0, 0x00, 0x1F, 0x0B, 0xE0, 0x00, 0x0F, 0x3B, 0xC0,
+    0x00, 0x07, 0x33, 0x80, 0x00, 0x03, 0x87, 0x00, 0x00, 0x01, 0xFE, 0x00,
+    0x00, 0x00, 0xFC, 0x00, 0x00, 0x00, 0x78, 0x00, 0x00, 0x00, 0x30, 0x00,
+    0x00, 0x83, 0xF0, 0x00, 0x00, 0x08, 0x00, 0x80, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x60, 0x00, 0x00, 0x00, 0x40, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0xFF, 0x00, 0x00, 0x03, 0xFF, 0x00, 0x00, 0x03, 0xFF, 0x80, 0x00, 0x07,
+    0xFF, 0xC0, 0x00, 0x0F, 0xFF, 0xE0, 0x00, 0x1F, 0xFF, 0xF0, 0x00, 0x3F,
+    0xFF, 0xF8, 0x00, 0x7F, 0xFF, 0xFC, 0x00, 0xFF, 0xFF, 0xFE, 0x01, 0xFF,
+    0xFF, 0xFF, 0x03, 0xFF, 0xFF, 0xFF, 0x87, 0xFF, 0xFF, 0xFF, 0xCF, 0xFF
+};
+static const u8 CUS_ON[240] = {
+    0x00, 0x8F, 0xFC, 0x00, 0x00, 0x08, 0x00, 0x8C, 0x00, 0x04, 0x30, 0x58,
+    0x00, 0x00, 0x30, 0x30, 0x00, 0x00, 0xFC, 0x60, 0x00, 0x00, 0xFC, 0xC0,
+    0x00, 0x00, 0x31, 0x80, 0x00, 0x00, 0x33, 0x00, 0x00, 0x00, 0x06, 0x00,
+    0x00, 0x00, 0x08, 0x00, 0x00, 0x00, 0x10, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0xF3, 0xF3, 0xFC, 0x00, 0x3B, 0xFF, 0xB0, 0x00, 0x17, 0xFF, 0x60,
+    0x00, 0x0F, 0xFF, 0xC0, 0x00, 0x07, 0xFF, 0x80, 0x00, 0x03, 0xFF, 0x00,
+    0x00, 0x01, 0xFE, 0x00, 0x00, 0x00, 0xFC, 0x00, 0x00, 0x00, 0x78, 0x00,
+    0x00, 0x00, 0x34, 0x00, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00, 0x10, 0x00,
+    0x00, 0x83, 0xF0, 0x00, 0x00, 0xFB, 0xFF, 0xBC, 0x00, 0x77, 0x87, 0x78,
+    0x00, 0x3F, 0x33, 0xF0, 0x00, 0x1F, 0x7B, 0xE0, 0x00, 0x0F, 0x7B, 0xC0,
+    0x00, 0x07, 0x33, 0x80, 0x00, 0x03, 0x87, 0x00, 0x00, 0x01, 0xFE, 0x00,
+    0x00, 0x00, 0xFC, 0x00, 0x00, 0x00, 0x78, 0x00, 0x00, 0x00, 0x30, 0x00,
+    0x00, 0x83, 0xF0, 0x00, 0x00, 0x08, 0x00, 0x80, 0x00, 0x00, 0x48, 0x00,
+    0x00, 0x00, 0xB4, 0x00, 0x00, 0x00, 0x78, 0x00, 0x00, 0x00, 0x78, 0x00,
+    0x00, 0x00, 0xB4, 0x00, 0x00, 0x00, 0x48, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0xFF, 0x00, 0x00, 0x03, 0xFF, 0x00, 0x00, 0x03, 0xFF, 0x80, 0x00, 0x07,
+    0xFF, 0xC0, 0x00, 0x0F, 0xFF, 0xE0, 0x00, 0x1F, 0xFF, 0xF0, 0x00, 0x3F,
+    0xFF, 0xF8, 0x00, 0x7F, 0xFF, 0xFC, 0x00, 0xFF, 0xFF, 0xFE, 0x01, 0xFF,
+    0xFF, 0xFF, 0x03, 0xFF, 0xFF, 0xFF, 0x87, 0xFF, 0xFF, 0xFF, 0xCF, 0xFF
+};
+static int g_cus_on;        /* CUSDAT_OFSET: 0 = CUSDAT_OFF (start value), 1 = CUSDAT_ON */
+static int g_cus_sw;        /* CURSW */
+
+static void pause_cursor_put(int x0, int y0, int on)
+{
+    const u8 *d = on ? CUS_ON : CUS_OFF;
+    const u8 *mask = d + 4 * 48;
+    int r, b, k, p;
+    for (r = 0; r < CUS_H; r++)
+        for (b = 0; b < 4; b++)
+            for (k = 0; k < 8; k++) {
+                int c = 0;
+                if ((mask[r * 4 + b] >> (7 - k)) & 1) continue;
+                for (p = 0; p < 4; p++) c |= ((d[p * 48 + r * 4 + b] >> (7 - k)) & 1) << p;
+                gfx_box(x0 + b * 8 + k, y0 + r, x0 + b * 8 + k, y0 + r, c);
+            }
+}
+
 static void pause_wait(void)
 {
+    Win *w = wcur();
+    Pat back;
+    int have = 0, x = 0, y = 0;
+    u32 next = 0;
+    if (w->open) {
+        const WinDef *d = wdef(w);
+        x = (w->xb + d->xl / 2 - 2) * 8;
+        y = w->y + d->yl - 8;
+        have = gfx_get(&back, x, y, CUS_W, CUS_H) == 0;       /* VRAM_SAVE */
+        if (have) {
+            pause_cursor_put(x, y, g_cus_on);
+            next = plat_ticks60() + 20;
+        }
+    }
     g_ok = 0;
-    while (!timer_done() && !g_ok && !g_skip) poll();
+    while (!g_ok) {
+        if (have && (int)(plat_ticks60() - next) >= 0) {
+            if (g_cus_sw == 0) { g_cus_on = 1; pause_cursor_put(x, y, 1); g_cus_sw = 1; }
+            else               { g_cus_on = 0; pause_cursor_put(x, y, 0); g_cus_sw = 0; }
+            next = plat_ticks60() + 20;
+        }
+        poll();
+    }
+    if (have) {
+        gfx_put(&back, x, y, 0);                              /* VRAM_LOAD */
+        pat_free(&back);
+    }
 }
 
 void host_direct(int ch)
@@ -1102,9 +1330,8 @@ void host_direct(int ch)
         win_flush(w);
         pause_wait();
         break;
-    case 'C':
+    case 'C':                /* WID_TEXT_CLR -> TKTCLR: clears only, it does not wait (BBCOMPIL.ASM DIRECT_CMND_CLS) */
         win_flush(w);
-        pause_wait();
         if (w->open) win_clear_text(w);     /* text only: frame and portrait stay */
         break;
     case 'L':
@@ -1143,16 +1370,85 @@ static void p_SLCPOS(void)
     }
 }
 
-static void slc_draw(char items[][SLC_ITEM], int n, int sel, int x, int y, int w, int h)
+/* The cursor: the original's select window has no highlight bar; the mouse pointer marks the choice. The pointer is
+ * MUSCURSOLE of KOSO2/VMUSCOR.ASM (32 x 32, hot spot 0,0 = OFST_X / OFST_Y): four colour planes of 32 lines x 4 bytes (bit 7 =
+ * leftmost pixel, plane n = colour bit n), then the mask (1 = keep the screen), as MSCMOV / VRAM_PUT draw it. With no mouse the
+ * pointer is put on the chosen row, its tip over the right end of the row. */
+#define SLC_ROW0   14       /* first text row below the top of the window */
+#define SLC_PITCH  20
+#define SLC_CUR_W  12       /* how far the pointer reaches beyond the right edge of the window */
+static const u8 MUS_CURSOR[640] = {
+    0x00, 0x00, 0x00, 0x00, 0x10, 0x00, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00,
+    0x04, 0x00, 0x00, 0x00, 0x04, 0x80, 0x00, 0x00, 0x03, 0x40, 0x00, 0x00, 0x01, 0x00, 0x0A, 0x00,
+    0x00, 0xC0, 0x00, 0x00, 0x00, 0x48, 0x00, 0x00, 0x00, 0x34, 0x08, 0x00, 0x00, 0x10, 0x80, 0x00,
+    0x00, 0x08, 0x40, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00, 0x01, 0x00, 0x20, 0x00, 0x10, 0x30, 0x70,
+    0x00, 0x00, 0x88, 0x64, 0x00, 0x00, 0x13, 0x10, 0x00, 0x08, 0x00, 0x06, 0x00, 0x81, 0x44, 0x17,
+    0x00, 0x00, 0x0A, 0x0C, 0x00, 0x80, 0x04, 0x14, 0x00, 0x21, 0x02, 0x28, 0x00, 0x00, 0xC0, 0xD0,
+    0x00, 0x02, 0xC0, 0x2E, 0x00, 0x14, 0xC4, 0x83, 0x00, 0x0A, 0x00, 0x00, 0x00, 0x05, 0x51, 0x5A,
+    0x00, 0x00, 0xAA, 0x00, 0x00, 0x00, 0x01, 0x02, 0x00, 0x00, 0x21, 0x02, 0x00, 0x00, 0x31, 0x80,
+    0xE0, 0x00, 0x00, 0x00, 0xF8, 0x00, 0x00, 0x00, 0x7E, 0x00, 0x00, 0x00, 0x3E, 0x00, 0x00, 0x00,
+    0x3F, 0x80, 0x0A, 0x00, 0x1D, 0xC0, 0x0A, 0x00, 0x06, 0xE0, 0x00, 0x00, 0x07, 0x60, 0x00, 0x00,
+    0x03, 0xB8, 0x00, 0x00, 0x01, 0xDC, 0x0F, 0x80, 0x00, 0x6E, 0xC1, 0xE0, 0x00, 0x70, 0x30, 0x70,
+    0x00, 0x34, 0x10, 0x38, 0x00, 0x13, 0x18, 0x38, 0x00, 0x03, 0x18, 0x7C, 0x00, 0x10, 0x89, 0x1C,
+    0x00, 0x10, 0x33, 0x1C, 0x00, 0x08, 0x60, 0x7C, 0x00, 0x0F, 0xF0, 0x1D, 0x06, 0x23, 0xCA, 0x0C,
+    0x00, 0x20, 0x0C, 0x14, 0x06, 0x20, 0x4E, 0x2C, 0x00, 0x30, 0xC1, 0xD0, 0x00, 0x30, 0x01, 0xEB,
+    0x00, 0x19, 0x01, 0xF1, 0x00, 0x1F, 0x23, 0xD0, 0x00, 0x0F, 0xFF, 0xE0, 0x00, 0x07, 0xFF, 0xCE,
+    0x00, 0x01, 0xFE, 0x02, 0x00, 0x00, 0x00, 0x8A, 0x00, 0x00, 0x10, 0xC0, 0x00, 0x00, 0x00, 0x00,
+    0xC0, 0x00, 0x00, 0x00, 0xF0, 0x00, 0x00, 0x00, 0x7C, 0x00, 0x00, 0x00, 0x34, 0x00, 0x00, 0x00,
+    0x3A, 0x00, 0x0A, 0x00, 0x1B, 0x80, 0x0A, 0x00, 0x0D, 0xC0, 0x0A, 0x00, 0x06, 0xC0, 0x0A, 0x00,
+    0x03, 0x60, 0x00, 0x00, 0x01, 0xB8, 0x00, 0x00, 0x00, 0xDC, 0x89, 0x80, 0x00, 0x68, 0xA0, 0x60,
+    0x00, 0x28, 0x40, 0x30, 0x00, 0x15, 0x10, 0x30, 0x00, 0x02, 0x10, 0x58, 0x00, 0x00, 0x29, 0xE8,
+    0x00, 0x10, 0xB1, 0xBC, 0x00, 0x08, 0x43, 0x68, 0x00, 0x07, 0xF0, 0x3F, 0x07, 0x82, 0x88, 0x0F,
+    0x00, 0x00, 0x04, 0x14, 0x07, 0xA0, 0x00, 0x2C, 0x00, 0x01, 0x42, 0xD0, 0x00, 0x20, 0xC1, 0x0B,
+    0x00, 0x13, 0xC1, 0x17, 0x00, 0x0B, 0x67, 0x33, 0x00, 0x05, 0xFF, 0xE0, 0x00, 0x02, 0xAE, 0x96,
+    0x00, 0x01, 0x54, 0x0E, 0x00, 0x00, 0x01, 0x84, 0x00, 0x00, 0x31, 0xC2, 0x00, 0x00, 0x31, 0x80,
+    0x40, 0x00, 0x00, 0x00, 0x70, 0x00, 0x00, 0x00, 0x3C, 0x00, 0x00, 0x00, 0x34, 0x00, 0x00, 0x00,
+    0x1A, 0x00, 0x0A, 0x00, 0x19, 0x80, 0x0A, 0x00, 0x05, 0xC0, 0x00, 0x00, 0x06, 0x40, 0x00, 0x00,
+    0x03, 0x60, 0x00, 0x00, 0x01, 0x98, 0x00, 0x00, 0x00, 0x5C, 0x81, 0x80, 0x00, 0x60, 0x20, 0x60,
+    0x00, 0x20, 0x00, 0x30, 0x00, 0x11, 0x10, 0x30, 0x00, 0x03, 0x10, 0x58, 0x00, 0x00, 0x09, 0x68,
+    0x00, 0x10, 0x31, 0x7C, 0x00, 0x08, 0x60, 0x68, 0x00, 0x07, 0xF0, 0x1D, 0x06, 0x02, 0x88, 0x0C,
+    0x00, 0x00, 0x04, 0x14, 0x06, 0x20, 0x00, 0x2C, 0x00, 0x00, 0x40, 0xD0, 0x00, 0x20, 0x01, 0x6B,
+    0x00, 0x11, 0xC1, 0xB1, 0x00, 0x0B, 0xE3, 0x50, 0x00, 0x05, 0xFF, 0xE0, 0x00, 0x02, 0xAE, 0x86,
+    0x00, 0x01, 0x54, 0x06, 0x00, 0x00, 0x00, 0x80, 0x00, 0x00, 0x10, 0xC0, 0x00, 0x00, 0x00, 0x00,
+    0x1F, 0xFF, 0xFF, 0xFF, 0x07, 0xFF, 0xFF, 0xFF, 0x81, 0xFF, 0xFF, 0xFF, 0x81, 0xFF, 0xFF, 0xFF,
+    0xC0, 0x7F, 0xF5, 0xFF, 0xC0, 0x3F, 0xF5, 0xFF, 0xE0, 0x1F, 0xF5, 0xFF, 0xF0, 0x1F, 0xF5, 0xFF,
+    0xF8, 0x07, 0xFF, 0xFF, 0xFC, 0x03, 0xE0, 0x7F, 0xFE, 0x00, 0x30, 0x1F, 0xFF, 0x01, 0x0E, 0x0F,
+    0xFF, 0x83, 0x8F, 0x87, 0xFF, 0xC8, 0xC7, 0x87, 0xFF, 0xE8, 0xC7, 0x83, 0xFF, 0xCC, 0x46, 0x03,
+    0xFF, 0xCF, 0x44, 0x03, 0xFF, 0xE7, 0x84, 0x83, 0xFF, 0xE0, 0x07, 0x80, 0xF8, 0x50, 0x01, 0xC0,
+    0xFF, 0x9C, 0x21, 0xC3, 0xF8, 0x1F, 0xA1, 0xC3, 0xFF, 0x8E, 0x30, 0x03, 0xFF, 0x8F, 0x3C, 0x00,
+    0xFF, 0xC4, 0x3C, 0x00, 0xFF, 0xC0, 0x18, 0x04, 0xFF, 0xE0, 0x00, 0x0F, 0xFF, 0xF0, 0x00, 0x01,
+    0xFF, 0xF8, 0x00, 0x21, 0xFF, 0xFE, 0x00, 0x61, 0xFF, 0xFF, 0xCE, 0x31, 0xFF, 0xFF, 0xCE, 0x7F
+};
+
+static void slc_cursor(int px, int py)
+{
+    const u8 *mask = MUS_CURSOR + 4 * 128;
+    int r, b, k, p;
+    for (r = 0; r < 32; r++)
+        for (b = 0; b < 4; b++)
+            for (k = 0; k < 8; k++) {
+                int c = 0;
+                if ((mask[r * 4 + b] >> (7 - k)) & 1) continue;
+                for (p = 0; p < 4; p++) c |= ((MUS_CURSOR[p * 128 + r * 4 + b] >> (7 - k)) & 1) << p;
+                gfx_box(px + b * 8 + k, py + r, px + b * 8 + k, py + r, c);
+            }
+}
+
+/* The selection window: the gold frame over the dark checker (WID_FLAME_GOLD), text in colour 15; the chosen word is inverted (BOXNOT, see below).
+ * `back` is the saved screen under the window and the cursor strip right of it; it is put back first on every redraw. */
+static void slc_draw(char items[][SLC_ITEM], int n, int sel, int x, int y, int w, int h, const Pat *back)
 {
     int i;
-    gfx_box(x, y, x + w - 1, y + h - 1, WIN_EDGE);
-    gfx_box(x + 2, y + 2, x + w - 3, y + h - 3, WIN_BG);
-    for (i = 0; i < n; i++) {
-        int ty = y + 6 + i * 20;
-        if (i == sel) gfx_box(x + 4, ty - 2, x + w - 5, ty + 17, WIN_EDGE);
-        gfx_text(x + 12, ty, items[i], i == sel ? WIN_BG : WIN_TEXT, 0);
-    }
+    gfx_put(back, x, y, 0);
+    wingrp_frame_gold(x / 8, y, w / 8, h);
+    for (i = 0; i < n; i++)
+        wingrp_text_or_col(x + 10, y + SLC_ROW0 + i * SLC_PITCH, items[i], 15);
+    /* WINDOW_SELECT_ON: XBOXON = BOXPPA = w_BOXNOT with colour mask 1111B over the word's box: every pixel ^ 15, text included.
+     * The box is at column x+1 (WIDMOFSX), row y+16 (WIDMOFSY) + 20 per word (WORD_HIGHT), one column short of the right frame
+     * edge (WORD_LENGTH = window columns - 2), and WORD_HIGHT-1 rows high (SELECT_ON: DX - 2 inclusive). */
+    if (sel >= 0 && sel < n)
+        gfx_box_xor(x + 8, y + 16 + sel * SLC_PITCH, x + w - 9, y + 16 + sel * SLC_PITCH + SLC_PITCH - 2, 15);
+    slc_cursor(x + w - 20, y + SLC_ROW0 + 4 + sel * SLC_PITCH);
 }
 
 /* Settings window, reached from the title menu (the script knows nothing about it). Rows: the music the game plays
@@ -1245,26 +1541,28 @@ static void slc_run(int allow_cancel)
         n++;
     }
     for (i = 0; i < n; i++) { int tw = gfx_text_w(items[i]); if (tw > maxw) maxw = tw; }
-    w = maxw + 32;
-    h = n * 20 + 12;
-    x = g_slc_x; y = g_slc_y;
-    if (x + w > GFX_W) x = GFX_W - w;
+    w = ((maxw + 10 + 12 + 7) / 8) * 8;       /* whole 8-pixel columns; 20 columns (the original's width) at least */
+    if (w < 160) w = 160;
+    h = n * SLC_PITCH + 30;                   /* two rows = 70 px, as in the original */
+    x = g_slc_x; y = g_slc_y + title_dy();
+    if (x + w + SLC_CUR_W + 4 > GFX_W) x = GFX_W - w - SLC_CUR_W - 4;
     if (y + h > GFX_H) y = GFX_H - h;
     if (x < 0) x = 0;
+    x &= ~7;                                  /* the frame is drawn in 8-pixel columns */
     if (y < 0) y = 0;
 
     memset(&back, 0, sizeof(back));
-    gfx_get(&back, x, y, w, h);
-    slc_draw(items, n, sel, x, y, w, h);
+    gfx_get(&back, x, y, w + SLC_CUR_W + 4, h);
+    slc_draw(items, n, sel, x, y, w, h, &back);
 
     while (result == -2) {
         u32 e;
         plat_frame();
         e = plat_pressed();
-        if (e & PM2_BTN_UP)   { sel = (sel + n - 1) % n; slc_draw(items, n, sel, x, y, w, h); }
-        if (e & PM2_BTN_DOWN) { sel = (sel + 1) % n;     slc_draw(items, n, sel, x, y, w, h); }
+        if (e & PM2_BTN_UP)   { sel = (sel + n - 1) % n; slc_draw(items, n, sel, x, y, w, h, &back); }
+        if (e & PM2_BTN_DOWN) { sel = (sel + 1) % n;     slc_draw(items, n, sel, x, y, w, h, &back); }
         if (e & PM2_BTN_CIRCLE) {
-            if (map[sel] < 0) { settings_menu(); slc_draw(items, n, sel, x, y, w, h); }
+            if (map[sel] < 0) { settings_menu(); slc_draw(items, n, sel, x, y, w, h, &back); }
             else result = map[sel];
         }
         if ((e & PM2_BTN_CROSS) && allow_cancel) result = -1;
@@ -1311,6 +1609,7 @@ static const PrimEntry TABLE[] = {
     { "PTM",       p_PTM },
     { "PTMD",      p_PTMD },
     { "PTMF",      p_PTMF },
+    { "PTMFX",     p_PTMFX },
     { "PTPLT",     p_PTPLT },
     { "EDTX",      p_EDTX },
     { "TXLC",      p_TXLC },
@@ -1321,6 +1620,7 @@ static const PrimEntry TABLE[] = {
     { "TXGIRL",    p_TXGIRL },
     { "TXSYU",     p_TXSYU },
     { "TXT",       p_TXT },
+    { "TXCLR",     p_TXCLR },
     { "TXA",       p_TXA },
     { "TXLF",      p_TXLF },
     { "TXGOLD",    p_TXGOLD },

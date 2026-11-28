@@ -507,7 +507,7 @@ void items_init(void)
 
 int items_ready(void) { return g_ok; }
 
-/* Save data access (savedata.c, Mr Teal): the byte image of the text buffers. kind 0 = owned item idx (0..49), 1 = dress,
+/* Save data access (savedata.c): the byte image of the text buffers. kind 0 = owned item idx (0..49), 1 = dress,
  * 2 = equip (armour), 3 = arms (weapon); field 0 name (16), 1 effect (64), 2 help (18). Returns NULL when out of range.
  * items_publish() points the script-visible text cells at the text after a load. */
 char *items_text_ptr(int kind, int idx, int field, int *len)

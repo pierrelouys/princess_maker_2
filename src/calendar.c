@@ -177,7 +177,7 @@ static void update_set(void)
 
 /* DAILY_CHECK. The original copies P_BORTHDAY into BORTH_YEAR and P_BORTHYEAR into BORTH_DAY (the
  * names look swapped); CLENDER(3) recomputes both ages right afterwards, so the end result is the same.
- * Kept as in the source; verify against PM2.EXE when PCALC_BORTHDAY is ported. */
+ * Kept as in the source. */
 static void daily_check(void)
 {
     *F_G_BORTH = 0; *F_M_BORTH = 0;
@@ -185,7 +185,7 @@ static void daily_check(void)
     if (*V_DAY == P_BDAY[0] && *V_MONTH == P_BMONTH[0]) {
         g_b_year = P_BDAY[0]; g_b_month = P_BMONTH[0]; g_b_day = P_BYEAR[0];
         P_AGE[0] = (s16)yourage();
-        bb_note_unimplemented("PCALC_BORTHDAY");     /* birthday growth step (KOSO6) */
+        pcalc_borthday();                             /* birthday growth step (KOSO6/PARACALC.ASM): B_IROKE += E_ETC[40] */
         *F_G_BORTH = 1;
     }
     if (*V_MONTH == P_BDAY[1] && *V_DAY == P_BMONTH[1]) {

@@ -256,8 +256,9 @@ static void p_TXF(void)
     case 4:  break;   /* KANJITUME (USERTOOL.ASM): squeezes full-width katakana of a Shift-JIS name to half-width when it is longer
                        * than the limit; every other byte is copied unchanged, so for the ASCII text of the English build it
                        * changes nothing. Real no-op here, not a gap */
-    case 5:  case 6: case 8:
-             bb_note_unimplemented("TXF(face)"); break;
+    case 5:  wingrp_txf_face(5, 0, (s16)R_BX, (s16)R_CX); break;          /* TXF(5,"name",x,y): WID_TEXT_ONLY_FACE */
+    case 6:  wingrp_txf_face(6, (s16)R_BX, (s16)R_CX, (s16)R_DX); break;  /* TXF(6,face,x,y): ..._FACEGIRL */
+    case 8:  wingrp_txf_face(8, (s16)R_BX, (s16)R_CX, (s16)R_DX); break;  /* TXF(8,star,x,y): ..._FACESYUGO */
     default: break;
     }
 }
@@ -346,6 +347,9 @@ void game_palet_set(int rec)
 static u8  g_paltab1[16][3];
 static int g_paltab1_set;
 
+/* palette table 1 (stored by PALET_SETONLY(rec,1)) for EFC(14,1,0); NULL while none was stored */
+const u8 (*game_paltab1(void))[3] { return g_paltab1_set ? g_paltab1 : NULL; }
+
 static void p_PALET_SETONLY(void)
 {
     const PalRec *pr;
@@ -356,7 +360,7 @@ static void p_PALET_SETONLY(void)
     gfx_hsb_palette(pr->hsb, rgb);
     if (R_BX == 0) gfx_palette_set(rgb);
     else if (R_BX == 1) { memcpy(g_paltab1, rgb, sizeof g_paltab1); g_paltab1_set = 1; }
-    else bb_note_unimplemented("PALET_SETONLY:table");
+    else bb_note_unimplemented("PALET_SETONLY:table");   /* tables 2.. are not used by any script */
 }
 
 /* ------------------------------------------------------------------ disk (BBCTOOL2.ASM) */

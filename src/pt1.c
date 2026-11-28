@@ -130,12 +130,22 @@ static int bank_append_impl(Bank *b, const u8 *data, u32 len)
             got = unpack(payload, csz, raw, cap);
             if (got < 0) { free(raw); rc = -1; break; }
 
-            if (kind == 3 && (u32)got <= pb + 1) {
+            /* A type-3 record with four planes that is followed by a type-2 record of the same origin and size is a mask
+             * too (19 records of the data: FRMVACNM, FXCMN2, FXBLOOD, SSBASEDN ...). Its mask is plane 0 (set = transparent);
+             * the other three planes are not part of it. Without a matching colour record it stays a picture. */
+            int mask4 = 0;
+            if (kind == 3 && (u32)got == pb * 4) {
+                u32 nx = off + HDR + csz;
+                if (nx + HDR <= len && rd16(data + nx) == 2 && rd16(data + nx + 2) == xb && rd16(data + nx + 4) == y &&
+                    rd16(data + nx + 6) == wb && rd16(data + nx + 8) == h)
+                    mask4 = 1;
+            }
+            if (kind == 3 && ((u32)got <= pb + 1 || mask4)) {
                 /* mask plane for the colour record that follows */
                 free(pend_mask);
                 pend_mask = (u8 *)malloc(pb + 2);
                 if (!pend_mask) { free(raw); rc = -2; break; }
-                memcpy(pend_mask, raw, (size_t)got);
+                memcpy(pend_mask, raw, mask4 ? (size_t)pb : (size_t)got);
                 pw = wb; ph = h; px = xb; py = y;
                 free(raw);
                 if (rec_add(b, REC_MASK, b->npat)) { rc = -2; break; }

@@ -1,4 +1,4 @@
-/* savedata_harness.c - host check of src/savedata.c (Mr Teal). Decodes every data/F1xx.GNX, re-encodes, compares bytes; then loads
+/* savedata_harness.c - host check of src/savedata.c. Decodes every data/F1xx.GNX, re-encodes, compares bytes; then loads
  * each into the real script variables (symtab + items + pcalc) and saves it again.
  * Build (from src/, with a COPY of the data folder, because it writes F121..F130):
  *   gcc -I. -w -DDATADIR=\"/tmp/pm2data/\" -o savedata_harness ../tools/savedata_harness.c savedata.c symtab.c fs.c items.c pcalc.c bb.c

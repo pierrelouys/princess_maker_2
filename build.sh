@@ -17,7 +17,7 @@
 # psp needs the PSPDEV toolchain (psp-config on PATH).
 
 ROOT="$(cd "$(dirname "$0")" && pwd)"
-JOBS="$(nproc 2>/dev/null || echo 4)"
+JOBS="${JOBS:-$(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo "${NUMBER_OF_PROCESSORS:-4}")}"
 WHAT="${1:-all}"
 
 build_psp() {
@@ -46,13 +46,9 @@ build_win() {
         command -v x86_64-w64-mingw32-gcc >/dev/null 2>&1 || {
             echo "x86_64-w64-mingw32-gcc not found (install MinGW-w64)." >&2; return 1; }
         extra+=(-DCMAKE_TOOLCHAIN_FILE="$ROOT/cmake/mingw-w64-x86_64.cmake")
-        if [ -n "${SDL2_MINGW_DIR:-}" ]; then
-            extra+=(-DCMAKE_PREFIX_PATH="$SDL2_MINGW_DIR")
-            dll="$SDL2_MINGW_DIR/bin/SDL2.dll"
-        else
-            echo "Set SDL2_MINGW_DIR to the x86_64-w64-mingw32 folder of the SDL2 mingw development package." >&2
-            return 1
-        fi
+        SDL2_MINGW_DIR="${SDL2_MINGW_DIR:-/mnt/c/SDL2/x86_64-w64-mingw32}"     # fallback when not set
+        extra+=(-DCMAKE_PREFIX_PATH="$SDL2_MINGW_DIR")
+        dll="$SDL2_MINGW_DIR/bin/SDL2.dll"
         ;;
     esac
 

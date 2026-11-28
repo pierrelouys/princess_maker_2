@@ -2,7 +2,7 @@
  * folder and writes a PPM of the screen. The palette is read from the copy inside PM2.EXE like game.c does.
  * Build (from the repo root):
  *   gcc -std=gnu99 -Isrc -o /tmp/musya_h tools/musya_harness.c src/musya.c src/fs.c src/gfx.c src/pt1.c src/gaiji.c src/font_fallback.c
- *   /tmp/musya_h data/ out.ppm [type bank_sw loc_x loc_y girl_x girl_y dir pal]            (Mr Violet) */
+ *   /tmp/musya_h data/ out.ppm [type bank_sw loc_x loc_y girl_x girl_y dir pal]            */
 #include "musya.h"
 #include "bb.h"
 #include "fs.h"

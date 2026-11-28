@@ -9,4 +9,6 @@ void game_palet_set(int rec);                /* palette record rec of PALET.PT1 
 void game_set_strvar(int word_addr, const char *text);   /* write a text variable like STRCOPY */
 const char *game_strvar(int word_addr);     /* text kept in a script text buffer by STRCOPY, or NULL */
 
+const u8 (*game_paltab1(void))[3];   /* palette table 1 of PALET_SETONLY(rec,1), NULL if none; for EFC(14,1,0) */
+
 #endif

@@ -25,7 +25,7 @@
  * Deviations: handle 5 uses words 40..47 of a table that is long enough (the original runs into the next variables);
  * GRPUPD on a handle that was never opened is ignored; window type is clamped to 1..5; STATUS takes (type, handle) from AX,
  * BX as BBCTOOL3.ASM documents (the code leaves DX, CX undefined).
- * Not done: corner ornaments (PT_FRM_KAZARI), the icon window WIDGR_ARMS (called by PRICON), face frame art (SSFACE) is only
+ * Corner ornaments: wingrp_kazari() (WID_KAZARI). Not done: the icon window WIDGR_ARMS (called by PRICON), face frame art (SSFACE) is only
  * tried, the mini font of the values (the 8x16 stand-in font is used), the pattern
  * bank side effects of GR_OPEN (C1PATBNK / C1PATCLR), IGRP_TBL5 (not used by WIDGRAP.ASM; the English scripts fill it).
  */
@@ -124,14 +124,7 @@ static void vl(int x, int y1, int y2, int col) { gfx_box(x, y1, x, y2, col); }  
 
 static void checker(int x1c, int y1, int x2c, int y2, int c1, int c2)      /* BOXMCH */
 {
-    int x, y, xa = x1c * 8, xb = x2c * 8 + 7;
-    if (xa < 0) xa = 0;
-    if (xb >= GFX_W) xb = GFX_W - 1;
-    if (y1 < 0) y1 = 0;
-    if (y2 >= GFX_H) y2 = GFX_H - 1;
-    for (y = y1; y <= y2; y++)
-        for (x = xa; x <= xb; x++) gfx_fb[y][x] = (u8)(((x + y) & 1) ? c2 : c1);
-    gfx_dirty = 1;
+    gfx_checker(x1c * 8, y1, x2c * 8 + 7, y2, c2, c1);
 }
 
 /* Text with OR (VTXPOR): the glyph pixels get (background | colour). The glyph shape is found by drawing it in colour 15
@@ -141,8 +134,6 @@ static void text_or(int x, int y, const char *s, int color)
 {
     char buf[80];
     int n = 0, i;
-    Pat sv;
-    int w, r, c;
     if (!s) return;
     for (i = 0; s[i] && n < 78; i++) {
         u8 ch = (u8)s[i];
@@ -155,22 +146,7 @@ static void text_or(int x, int y, const char *s, int color)
     }
     buf[n] = 0;
     if (n == 0) return;
-    if (gfx_get(&sv, x, y, n * 8, 16) != 0) return;
-    w = sv.wb * 8;
-    gfx_box(x, y, x + w - 1, y + 15, 0);
-    gfx_text(x, y, buf, 15, 0);
-    for (r = 0; r < 16; r++) {
-        int sy = y + r;
-        if (sy < 0 || sy >= GFX_H) continue;
-        for (c = 0; c < w; c++) {
-            int sx = x + c;
-            u8 old = sv.pix[(size_t)r * (size_t)w + (size_t)c];
-            if (sx < 0 || sx >= GFX_W) continue;
-            gfx_fb[sy][sx] = (u8)((gfx_fb[sy][sx] == 15) ? ((old | color) & 15) : old);
-        }
-    }
-    gfx_dirty = 1;
-    pat_free(&sv);
+    gfx_text_or(x, y, buf, color);
 }
 
 /* WID_GAWA with the checker fill (BASE_FLAME / WID_FLAME_GOLD): x in columns, wc columns wide, h pixels high */
@@ -601,8 +577,62 @@ void wingrp_init(void)
 void wingrp_open_frame(int xc, int y, int wc, int h) { open_frame(xc, y, wc, h, GAWA_NORMAL); }
 void wingrp_text_or(int x, int y, const char *s) { text_or(x, y, s, TXT); }
 
-/* exports for dsksel.c (Mr Teal): the gold frame without the saved-area bookkeeping (the data select window keeps its own
+/* exports for dsksel.c: the gold frame without the saved-area bookkeeping (the data select window keeps its own
  * saved areas) and text with OR in a chosen colour. */
 void wingrp_frame_gold(int xc, int y, int wc, int h) { frame(xc, y, wc, h, GAWA_GOLD); }
+
+/* WID_KAZARI (WIDFREAM.ASM) / WID_KAZA2N: the four corner ornaments of a frame, PT_FRM_KAZARI = PT_P_KAZARI (PICTUER.ASM).
+ * Ornament set `num` is records num .. num+3 of FXKAZA.PT1 (FXKAZA is the last file of the pattern bank, so its records are
+ * numbered from 0 here): num+0 top left, +1 top right, +2 bottom right, +3 bottom left. Each is put with PATTAN_PTX: at the
+ * given byte column and pixel row, the record's own origin ignored, not masked. Frame types: 0 = select (BASE_SLCT_FLM),
+ * 4 = multi-item (BASE_MLUT_FLAME), 12 = load / save (BASE_LDSV_FLM).
+ * Right column = xc + wc - 2 (VX2 = end - 1); bottom row = y + h - 1 - bottom_up (WID_KAZARI 15, WID_KAZA2N 4). */
+static void kazari_put(const Bank *b, int rec, int xb, int y)
+{
+    const Pat *p = bank_rec_pat(b, rec);
+    if (p && p->pix) gfx_put(p, xb * 8, y, 0);
+}
+
+void wingrp_kazari(int num, int xc, int y, int wc, int h, int bottom_up)
+{
+    Bank b;
+    u32 n = 0;
+    u8 *d = fs_read("FXKAZA.PT1", &n);
+    int vx2 = xc + wc - 2, vy2 = y + h - 1 - bottom_up;
+    if (!d) { plog("wingrp: FXKAZA.PT1 not found (corner ornaments left out)"); return; }
+    memset(&b, 0, sizeof(b));
+    if (bank_append(&b, d, n) == 0) {
+        kazari_put(&b, num,     xc,  y);
+        kazari_put(&b, num + 1, vx2, y);
+        kazari_put(&b, num + 2, vx2, vy2);
+        kazari_put(&b, num + 3, xc,  vy2);
+    }
+    free(d);
+    bank_clear(&b);
+}
 void wingrp_frame_normal(int xc, int y, int wc, int h) { frame(xc, y, wc, h, GAWA_NORMAL); }
 void wingrp_text_or_col(int x, int y, const char *s, int color) { text_or(x, y, s, color); }
+
+/* TXF(5, "name", x, y) / TXF(6, face, x, y) / TXF(8, star, x, y): WID_TEXT_ONLY_FACE / _FACEGIRL / _FACESYUGO (KOSO4/WIDTEXT.ASM).
+ * Face frame at (x byte columns, y) and the portrait one column right and 8 rows down (the source adds 1 and 8).
+ * kind 5 = name in SI (".PT1" appended), 6 = daughter's face (FACE10x / FACE14x, as TXGIRL), 8 = guardian star (F187..F196, as TXSYU).
+ * Deviation: the frame is the 14 x 120 SSFACE frame for all three; the star face frame of the source (WID_FLAME_FACEL) is not
+ * measured separately. The area under it is saved with back_save like GR_F 2 and comes back at GR_CLOSE. */
+void wingrp_txf_face(int kind, int arg, int x, int y)
+{
+    char n[40];
+    if (kind == 5) snprintf(n, sizeof(n), "%s.PT1", bb_str((u16)R_SI));
+    else if (kind == 6) {
+        const Sym *a = symtab_find("P_NENREI");
+        int age = (a && a->is_data) ? g_var[a->addr] : 10;
+        if (arg < 0 || arg > 18) arg = 0;
+        snprintf(n, sizeof(n), "%s%c.PT1", age > 13 ? "FACE14" : "FACE10", 'A' + arg);
+    } else if (kind == 8) {
+        if (arg < 0 || arg > 9) return;
+        snprintf(n, sizeof(n), "F1%02d.PT1", 87 + arg);
+    } else return;
+    loadscr_release();
+    back_save(x, y, 14, 120);
+    if (!put_pt1("SSFACE.PT1", x, y, 1)) frame(x, y, 14, 120, GAWA_NORMAL);
+    put_pt1(n, x + 1, y + 8, 0);
+}

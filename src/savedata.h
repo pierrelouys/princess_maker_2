@@ -1,5 +1,5 @@
 /* savedata.h - save slots of the game: FFDISK(1,2,3) = PDISK_SAVE / PDISK_LOAD / PDISK_CHECK of KOSO6/PARADISK.ASM.
- * Owner: Mr Teal (docs/AGENTS.md). Reads and writes the file of the English DOS version byte for byte ("PM2/ver1.02",
+ * Reads and writes the file of the English DOS version byte for byte ("PM2/ver1.02",
  * F101.GNX .. F110.GNX in the game folder), so saves made by the DOS game load here and the other way round.
  */
 #ifndef PM2_SAVEDATA_H

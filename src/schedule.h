@@ -2,7 +2,7 @@
  *
  * Ported from KOSO4/WIDSCHED.ASM (the window), the PT_SCHED_* / PUT_NUMBER / PT_S_MID_NUMBER routines of
  * KOSO4/PICTUER.ASM, WID_FLAME_SCHED of KOSO4/WIDFREAM.ASM, ICON_PUT of KOSO5/ICON.ASM and the wrappers of
- * KOSO/BBCTOOL3.ASM. Owner: Mr Yellow (see docs/AGENTS.md).
+ * KOSO/BBCTOOL3.ASM.
  */
 #ifndef PM2_SCHEDULE_H
 #define PM2_SCHEDULE_H

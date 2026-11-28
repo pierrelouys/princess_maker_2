@@ -511,7 +511,7 @@ void pcalc_para_clear(void)
     items_para_clear();                 /* the item text buffers live in items.c */
 }
 
-/* Save data (savedata.c, Mr Teal): the cells that sit inside the technical block (PARA_TECHVALUE, 45 words from H_SENSHI) in
+/* Save data (savedata.c): the cells that sit inside the technical block (PARA_TECHVALUE, 45 words from H_SENSHI) in
  * the original and that this module keeps itself: word 16 V_KOGK_KIN, 29..40 T_BK_*, 41..44 H_BK_*. NULL for any other word. */
 s16 *pcalc_hidden_cell(int tech_word)
 {

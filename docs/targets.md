@@ -28,7 +28,7 @@ compiler defines `__PSP__`). SDL-only code is under `PM2_SDL` (defined by CMake)
   `pacman -S --needed mingw-w64-x86_64-gcc mingw-w64-x86_64-cmake mingw-w64-x86_64-ninja mingw-w64-x86_64-SDL2`.
   `build.bat` starts that shell for you (set `MSYS2_ROOT` if MSYS2 is not in `C:\msys64`).
 - win cross-compiled from Linux/macOS: MinGW-w64 plus the SDL2 mingw development package; set `SDL2_MINGW_DIR`
-  to its `x86_64-w64-mingw32` folder.
+  to its `x86_64-w64-mingw32` folder (default when unset: `/mnt/c/SDL2/x86_64-w64-mingw32`).
 - Output: `pm2.exe` and `SDL2.dll` in the project root. Run it from there, or set `PM2_DATA` to the folder that
   holds `LIBINDEX.DIR`.
 

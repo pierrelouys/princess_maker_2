@@ -1,4 +1,4 @@
-/* anime.h - WWANIME (WIDANIME.ASM): the animation window. Owner: Mr Gray. Written, not compiled. */
+/* anime.h - WWANIME (WIDANIME.ASM): the animation window. Written, not compiled. */
 #ifndef PM2_ANIME_H
 #define PM2_ANIME_H
 #include "common.h"

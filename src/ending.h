@@ -4,14 +4,15 @@
  * (5, 9, 10, 11, 14..17) stay there; this file holds the others the ending screens use:
  *   3  print the buffer (check print)           4  ending text 1: print the buffer on the screen
  *   6  centre the buffer lines (width)          8  cut the buffer lines at the right edge (width)
- *  18  ending text 2: typewriter display        19 number of lines for 18
- * Owner: Mr Yellow.
+ *  12  staff roll: scroll a virtual plane      13 staff roll: print the buffer into a virtual plane (sub 1..3)
+  18  ending text 2: typewriter display        19 number of lines for 18
+ *
  */
 #ifndef PM2_ENDING_H
 #define PM2_ENDING_H
 #include "common.h"
 
-void ending_note(int fn, int sub, int p1);   /* called for every function: remembers text position (5) and line height (11) */
+void ending_note(int fn, int sub, int p1, int p2, int p3);   /* called for every function: remembers text position (5), line height (11), roll parameters (9, 10) */
 int  ending_run(int fn, int sub);            /* 1 = handled here */
 
 /* the rules, for tests and for other modules */

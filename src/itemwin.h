@@ -1,4 +1,4 @@
-/* itemwin.h - the multi-item window of KOSO4/WIDMULT.ASM (+ the multi-item frames of WIDFREAM.ASM), owned by Mr Brown.
+/* itemwin.h - the multi-item window of KOSO4/WIDMULT.ASM (+ the multi-item frames of WIDFREAM.ASM).
  * Primitives bound here: ITEMPRN (1..6), ITEMST, ITEMSLCT. The pad replaces the mouse. See itemwin.c. */
 #ifndef PM2_ITEMWIN_H
 #define PM2_ITEMWIN_H
