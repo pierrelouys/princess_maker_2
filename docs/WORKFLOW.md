@@ -56,6 +56,13 @@ shown to fit early, not at the very end. So work in this order:
    do it again after each further change. Nobody compiles in these sessions: do not run a C compiler on game code
    (`-fsyntax-only` is fine); Python tools and tests are fine.
 
+## Do not change the PSP CPU clock
+
+**Never call `scePowerSetClockFrequency` (or any other clock / power setting) in this project, on any target, and do not
+propose it as a fix.** The user has rejected it. The PSP stays at the clock the system gives it. Performance and audio
+problems are to be solved in the code (work done per frame, buffering, file access), not by raising the clock. If a log
+shows a cost that seems to need more CPU, report the cost and ask the user. Do not add `-lpsppower`.
+
 ## Bug fix procedure
 
 When a bug is to be corrected:
@@ -191,3 +198,6 @@ Tier 3, nothing wired calls these yet:
 | 2026-11-28 | GE plan step 7 (saved areas): `psp/src/gfx_ge.c` `gfxb_get` / saved-area `gfxb_put` as block transfers into a RAM RGBA4444 block (registry, D-cache writeback + invalidate, sync before free), `gfxb_pixel` as a synced uncached read. Shared edit: `src/girlwin.c` (canvas `Cv` no longer a CPU copy of the screen rectangle; parts go through `gfx_put_clip()`; `girl_dameg` runs the smooth clean-up first). `-fsyntax-only` clean on `girlwin.c`; `gfx_ge.c` against the SDK headers shows no diagnostic in the file; nothing compiled or run. Indicator and load exits regenerated (no change expected). | `psp/src/gfx_ge.c`, `src/girlwin.c`, `docs/GE-RENDERER-PLAN.md`, `docs/TODO.md`, `docs/WORKFLOW.md`, `docs/recompile-indicator.md`, `docs/load-exits.md` |
 | 2026-11-28 | GE plan step 8 (dissolve): `gfxb_copy_masked` in `psp/src/gfx_ge.c` (pattern into the stencil nibble, source through the stencil test, stencil restored). No shared file changed. Nothing compiled or run. | `psp/src/gfx_ge.c`, `docs/GE-RENDERER-PLAN.md`, `docs/TODO.md`, `docs/WORKFLOW.md` |
 | 2026-11-28 | GE plan step 9: audit (no `gfx_fb` / pixel scan left on the PSP; `gfx_dirty` kept, it throttles presents). `src/perf.c` (`#ifdef PSP` block: appends `psp_ge_stats()` to the memory text), `psp/src/gfx_ge.c` `psp_ge_stats()`, `psp/src/ge_texcache.c` `ge_texcache_stats()`. Written, not compiled or run. | `src/perf.c`, `psp/src/gfx_ge.c`, `psp/src/ge_texcache.c`, `docs/*` |
+
+| 2026-11-28 | Crackles on every screen transition (`pm2_log.txt`). Cost centers in the 203 perf lines: vsync wait 15.6 of 17.8 ms/frame (video fine), gpu 0.9, io 0.57 mean but 3 to 20 ms on transition seconds, pt1 up to 5.6, blit up to 3.2, audio synth about 300 ms/s steady. The audio thread's blocked time stays 650 to 700 ms/s in the transition seconds, so it is not CPU starvation. Likely cause (inferred from log timestamps, not measured): each transition loads PT1 files from host0:, 25 to 40 ms of wall time per file (`TITLE1L.PT1` 12.5 KB: 38 ms), longer than the one block (23 ms) of slack of the single-buffered audio thread. `psp/src/platform_psp.c`: mixer thread (0x19) fills a ring of 6 blocks (about 140 ms) with `pmd_mix()`, output thread (0x18) passes ready blocks to `sceAudioOutputBlocking` (silence if dry); dcache writeback of each mixed block. Clock not touched (see the new rule above). PSP-only. Not compiled, not run. Open: music commands (play, fade) now reach the output about 140 ms later. |
+| 2026-11-28 | Crackle got worse after the ring (log `pm2_log_1.txt`: audio thread blocked 100%, no scheduling problem). Cause by reading: the mixer refilled the slot the output thread had just passed to `sceAudioOutputBlocking`, which may still be read by the hardware (the old single buffer was overwritten the same way). `psp/src/platform_psp.c`: a block is released to the mixer only after the next one has been submitted (`g_play`, `g_rel`); ring effectively 5 blocks ahead. Not compiled, not run. |

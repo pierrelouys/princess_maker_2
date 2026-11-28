@@ -175,10 +175,42 @@ int plat_list_dir(const char *path, int (*cb)(const char *name, int is_dir, void
 
 /* audio: a thread that pulls blocks from the music player and hands them to sceAudio */
 
-static s16 g_abuf[PMD_BLOCK * 2] __attribute__((aligned(64)));
+/* Why two threads and a ring: the log (pm2_log.txt, 2026-11-28) shows every screen transition loads PT1 files from host0:,
+ * each load taking 25 to 40 ms of wall time (12.5 KB in 38 ms). The old single thread mixed one block, handed it to sceAudio
+ * and had about one block (PMD_BLOCK = 23 ms) of slack, so a stall of that length ran the output dry = a pop. Now:
+ * mixer (0x19): pmd_mix() into a ring of AUD_RING blocks (about 140 ms), always ahead of the output.
+ * output (0x18): only hands a ready block to sceAudio (silence if the ring is dry).
+ * Both are above the main thread (0x20), which equal-priority threads of the PSP could not preempt. */
+#define AUD_RING 6
+static s16 g_ring[AUD_RING][PMD_BLOCK * 2] __attribute__((aligned(64)));
+static s16 g_silence[PMD_BLOCK * 2] __attribute__((aligned(64)));
+static volatile u32 g_wr;           /* blocks produced (mixer) */
+static volatile u32 g_rel;          /* blocks the mixer may overwrite: everything before this index (output thread) */
+static u32 g_play;                  /* next block to play (output thread only) */
+static volatile u32 g_mixus;
 static volatile int g_arun;
 static volatile int g_aready;       /* 0 = starting, 1 = channel reserved, -1 = failed */
-static int g_athread = -1;
+static int g_athread = -1, g_mthread = -1;
+
+static int mixer_thread(SceSize args, void *argp)
+{
+    (void)args;
+    (void)argp;
+    while (g_arun) {
+        if (g_wr - g_rel < AUD_RING) {
+            s16 *b = g_ring[g_wr % AUD_RING];
+            u32 t0 = (u32)sceKernelGetSystemTimeLow();
+            pmd_mix(b, PMD_BLOCK);
+            sceKernelDcacheWritebackRange(b, sizeof(s16) * PMD_BLOCK * 2);
+            g_mixus = (u32)sceKernelGetSystemTimeLow() - t0;
+            __sync_synchronize();
+            g_wr++;
+        } else {
+            sceKernelDelayThread(2000);
+        }
+    }
+    return 0;
+}
 
 static int audio_thread(SceSize args, void *argp)
 {
@@ -189,12 +221,16 @@ static int audio_thread(SceSize args, void *argp)
     if (ch < 0) { g_aready = -1; return 0; }
     g_aready = 1;
     while (g_arun) {
-        u32 t0 = (u32)sceKernelGetSystemTimeLow(), t1, t2;
-        pmd_mix(g_abuf, PMD_BLOCK);
+        u32 t1, t2;
+        s16 *src = g_silence;
+        if (g_wr != g_play) src = g_ring[g_play % AUD_RING];
         t1 = (u32)sceKernelGetSystemTimeLow();
-        sceAudioOutputBlocking(ch, PSP_AUDIO_VOLUME_MAX, g_abuf);
+        sceAudioOutputBlocking(ch, PSP_AUDIO_VOLUME_MAX, src);
         t2 = (u32)sceKernelGetSystemTimeLow();
-        perf_audio(t1 - t0, t2 - t1);       /* this thread is not part of the main-thread total */
+        /* sceAudioOutputBlocking may hand the buffer to the hardware and return before it has been played: the block just
+         * submitted stays untouched; only the one before it (now finished) goes back to the mixer. */
+        if (src != g_silence) { g_play++; __sync_synchronize(); g_rel = g_play - 1; }
+        perf_audio(g_mixus, t2 - t1);       /* this thread is not part of the main-thread total */
     }
     sceAudioChRelease(ch);
     return 0;
@@ -206,11 +242,14 @@ int plat_audio_open(void)
     if (g_athread >= 0) return 0;
     g_arun = 1;
     g_aready = 0;
-    g_athread = sceKernelCreateThread("pmd_audio", audio_thread, 0x20, 0x10000, 0, NULL);
-    if (g_athread < 0) return -1;
+    g_wr = g_rel = g_play = 0;
+    g_mthread = sceKernelCreateThread("pmd_mix", mixer_thread, 0x19, 0x10000, 0, NULL);
+    g_athread = sceKernelCreateThread("pmd_audio", audio_thread, 0x18, 0x4000, 0, NULL);
+    if (g_athread < 0 || g_mthread < 0) { g_arun = 0; g_athread = g_mthread = -1; return -1; }
+    sceKernelStartThread(g_mthread, 0, NULL);
     sceKernelStartThread(g_athread, 0, NULL);
     for (tries = 0; tries < 100 && g_aready == 0; tries++) sceKernelDelayThread(2000);
-    if (g_aready <= 0) { g_arun = 0; g_athread = -1; return -1; }
+    if (g_aready <= 0) { g_arun = 0; g_athread = g_mthread = -1; return -1; }
     return 0;
 }
 
