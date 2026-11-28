@@ -137,7 +137,7 @@ The project now builds two ways from one shared game core:
                closing note names the first script that is not wired up yet. The hand-written splash is gone.
 - `calendar.c` Date rules ported from KOSO4/WIDCLEND.ASM: leap year, weekday, season and day flags, next day,
                ages, next month, "today" and special days (CLENDER 3, 4, 5, 6, 8, 11). Original quirks kept (see below).
-               `tools/calcheck.py` mirrors it for `tests/test_calendar.py`.
+
 - `game.c`    RANDAM (original scaling over a non-repeating 1..200 bag), CLENDER dispatch, STRCOPY (text buffers in
                variables), IRAND2, P1X100, GOLDADD (cap 100000000), TXF 1/2/3/7/9/10/11/12 (arguments of 1, 7 and 9 are in BX; an earlier version read AX), PALET_SET, FFDISK, silent PLAY/MUSIC.
 - `bb.c`      Now records which variable each call argument came from (`bb_arg_addr`), needed by STRCOPY/TXA, and has
@@ -155,7 +155,7 @@ The project now builds two ways from one shared game core:
 
 ## Not verified
 Nothing in this tree has been compiled or run on a PSP. `bb.c` logic was checked only through `bbtrace.py`; the calendar
-rules only through `tests/test_calendar.py` (a Python mirror, not the C code). `docs/recompile-indicator.md` shows how much of the total game is recompiled (`python tools/recompile_indicator.py`).
+`docs/recompile-indicator.md` shows how much of the total game is recompiled (`python tools/recompile_indicator.py`).
 
 ## Next in the script chain
 PARAINIT -> OPENING -> MAINEVNT -> MAINBORN -> MAINLOOP. MAINLOOP runs: it shows the command window and sends the
@@ -276,7 +276,7 @@ text colours right after EFC(1), and before this the roll ran on an all-black pa
 - Default text-window geometry table is in KOSO4/WIDTEXT.ASM (DEF_WDn_*).
 
 ## Kept tooling
-`tools/` (LBX, PT1, script inspection, `bbcheck.py` reference compiler) and `tests/`.
+`tools/` (LBX, PT1, script inspection, `bbcheck.py` reference compiler, recompile indicator) and `tests/` (the pure tool tests: LBX, PT1, script unwrap, load exits, input audit; run by CI).
 
 ## Main screen (`src/mainscr.c`) - in progress
 - `WWFRAME(n)` (WIDFULL.ASM over PT_FRMFULL): 1 = girl's room (FRMMAINL/R/M slabs, then room picture P001..P006 picked by
@@ -311,7 +311,7 @@ text colours right after EFC(1), and before this the roll ran on an all-black pa
      winning ties. Ported as the source reads. It decides the "sexy face" and when love ends, so if the game behaves oddly there, look here first.
   2. `CHK_MAXPARA` returns in AL only; the callers compare all of AX. Taken as 0..9.
 - Behaviour that follows from the source and may surprise: the monthly step does not run `PCALC_GOLDSUB` for food (those lines are commented out in the source).
-- Host checks: `tools/pcalccheck.py` mirrors pcalc.c, `tests/test_pcalc.py` (run `python -m unittest tests.test_pcalc`) passes. It checks the design notes
+It checks the design notes
   in PARACALC.ASM against the mirror: 148.00 cm / 33.20 kg start grows to about 160 cm / 48.9 kg over the 96 months, the starting waist of 51.30,
   the 25.00..80.00 kg weight limits for all health care choices, the illness example (stress 240, stamina 200 = 40 %), skill values following
   clamped targets and the 999 caps. It is a Python copy of the rules, not the C code, so it cannot find a C typing slip.
@@ -340,7 +340,7 @@ text colours right after EFC(1), and before this the roll ran on an all-black pa
   table only, as the source does (`STRS_CLEAR name,length`), and is called at the end of `pcalc_para_clear()`.
 - Not done here (still open or next): `ITEMPRN`, `ITEMSLCT`, `ITEMST` windows, `ITEMID_TBL*` shop tables, `SHOW_EQUIP` picture rows
   (`PRICON`), the dress picture change on the main screen (`DRESS_NUM` is set, nobody draws it yet).
-- Not verified: nothing compiled or run. `tools/itemscheck.py` mirrors items.c and `tests/test_items.py` (19 tests, `python -m unittest tests.test_items`)
+- Not verified: nothing compiled or run.
   passes, but that is a Python copy of the rules and cannot find a C typing slip. Unconfirmed against the real PM2.EXE: the symbol table treats
   `DRESS_PROG` as two words (the second is taken as the hidden `DRESS_HELP` pointer); effect strings only name built-in symbols, which is true of every
   string found in the scripts (`V_*`, `B_*`, `H_*`, `E_*`, `P_TAIJYU`).
@@ -360,7 +360,7 @@ text colours right after EFC(1), and before this the roll ran on an all-black pa
   live (PM2.EXE, a font file) is open.
 - Unconfirmed guesses: checker phase of the frame fill, which pixels of a dotted bar line take the first colour (even x), the exact text of the proportion value
   (`UNIT_S_S2KETA_G` blanks leading zeros; here `%3u.%02u`), gold shown as 16-bit (the original passes DX = 0), value text drawn 8x16 at the row top instead of the mini font one pixel lower.
-- Not verified: nothing compiled or run. `tools/wingrpcheck.py` mirrors the bar, frame and update table rules, `tests/test_wingrp.py` (8 tests, `python -m unittest tests.test_wingrp`)
+- Not verified: nothing compiled or run.
   passes. That is a Python copy of the rules and cannot find a C typing slip.
 
 ## Build fixes and gaiji
@@ -368,7 +368,7 @@ text colours right after EFC(1), and before this the roll ran on an all-black pa
 - Gaiji, solved (`src/gaiji.c`, written, not compiled): the English scripts use 90 distinct codes in 31 runs, all `0xF040..0xF0BB` (1,048 uses; most in MAINLOOP and RPGCMP). The PC-98 source has no glyph data (`KOSO2/GETFONT.ASM` reads the host font through DOS/V `INT 15h`), but the English `PM2.EXE` carries a table of **124 glyphs of 32 bytes** at file offset `0x1D760` (`0x1264` bytes below the 8x8 ASCII table that `font_load` finds). Format: 16x16, 2 bytes per row, bit 7 of the first byte is the left pixel, indexed directly by `trail - 0x40` (so `0xF07F` is a slot too; no script uses it, and the codes after it are not shifted). A word is spread across consecutive glyphs: `F040-43` Constitution, `F044-47` Intelligence, `F048-4B` Refinement, `F04C-4F` Sensitivity, then two-line labels (Magical / Fighter / Social / Housework Reputation, Combat and Magical Skill / Attack / Defense), Conversation, Temperament, Refine, Char., Morals, Sensi., Stress, short ATK / DEF / SKL / MAG forms, Popularity (`F0B8-BB`). Checked by rendering every script run: all 31 come out as whole words (`python tools/gaijicheck.py data out.png`).
 - How it is used: `gaiji_load("PM2.EXE")` (main.c) finds the table relative to the ASCII table and validates it with a hash of all 3,968 bytes; another build of the executable gets no gaiji (labels stay blank as before) instead of garbage. `gfx_text` draws a 0xF0xx pair as one 16 px glyph, `gfx_text_w` measures it as 16, `wingrp.c` `text_or()` keeps the pair, so the labels of the ability / skill / status windows should now show.
 - Not done / not verified: nothing compiled or run, so how the glyphs look after the PSP downscale (the labels are word-art about 5 px per letter at 16 px height) is unseen. The text windows (`TXT`/`TXA` in `prims.c`) still skip double-byte text, so a gaiji inside dialogue or a `TXSLCT` menu would not show; no script was checked for that. Tiles `F081..F088` (Novice / Adept / Expert / Master pieces) and a few more are in the table but no script names them; the executable probably draws them itself (rank names). The 8x8 stand-in font is still not confirmed as the in-game ASCII font; the glyphs here are drawn as stored.
-- Host check: `tests/test_gaiji.py` (7 tests, `python -m unittest tests.test_gaiji`) passes: table found at the offset, wrong build / corrupted table refused, direct indexing, text width, all 90 script codes have non-empty glyphs. A Python copy of the rules; it cannot find a C typing slip.
+A Python copy of the rules; it cannot find a C typing slip.
 
 ## Script utility primitives (`src/util.c`) - written, not compiled
 - Binds `MOD`, `IRAND999X`, `IRNDPAR`, `VALSTR`, `BORTHDAYSTR`, `WAITU`, `SLCTBAK`, `STRSTACK` from its own table (`util_init()` in `game_init()`). Sources: `BBCTOOL.ASM`, `BBCTOOL3.ASM`, `KOSO2/RANDAM.ASM` (`RAND999X`), `KOSO2/MACLIB.ASM` (`DECSTR`, `STRZTS`, `STRSPL`), `KOSO6/UNITSTR.ASM` (`UNIT_DATE_VAL_TO_STR`), `KOSO/USERTOOL.ASM` (`USERWAIT`). All eight names were checked to exist as code symbols in the English `PM2.EXE`.
@@ -376,12 +376,12 @@ text colours right after EFC(1), and before this the roll ran on an all-black pa
 - `RAND999X` is built from `game_randam(200)`, which is `QRDGET` exactly (at range 200 the original scaling is the identity), so the bag is shared with `RANDAM` as in the original. `IRAND999X` and `IRNDPAR` also write `IRND`.
 - Quirks kept: `MOD` is a signed remainder and gives 0 for a zero divisor; `RAND999X` returns max itself for 0 and 1 and clamps to 999; `IRNDPAR` does 16-bit unsigned maths and floors at 0; `VALSTR` is the unsigned decimal with no padding; `BORTHDAYSTR` is `YYYY/MM/DD` from the low digits.
 - Deviations: `STRSTACK` never answers "full" (it uses the interpreter's ring of temporary strings, which `STRSCLEAR` empties); `WAITU` waits for CIRCLE, CROSS or START (mouse buttons do not exist, the demo mode 55 is not ported); `SLCTBAK` only remembers the number (`util_slct_bank()`, `util_slct_bank_done()`) because the native selection window keeps no background bank; nothing calls `util_slct_bank_done()` yet.
-- Not verified: nothing compiled or run. `tools/utilcheck.py` mirrors the rules and `tests/test_util.py` (7 tests, `python -m unittest tests.test_util`) passes; that is a Python copy of the rules and cannot find a C typing slip. `WAITU` was not tried on a pad.
+- Not verified: nothing compiled or run. `WAITU` was not tried on a pad.
 
 ## Schedule window (`src/schedule.c`) - written, not compiled
 - Binds `SCHD_OPEN(day, week, end, month, year)`, `SCHD_ICON(first, last, icon)`, `SCHD_CLOSE` (`schedule_init()` in `game_init()`). Sources: `WIDSCHED.ASM`, `PT_SCHED_*`, `PUT_NUMBER`, `PT_S_MID_NUMBER` of `PICTUER.ASM`, `WID_FLAME_SCHED` of `WIDFREAM.ASM`, `ICON_PUT` of `ICON.ASM`, the wrappers of `BBCTOOL3.ASM`.
 - Drawn: the area under the window is saved and put back on close; frame `FXSCHD` (30 columns x 240 rows at column 1, row 8); year (`FXNUM` digits in a cleared 4 column box) and month (`FXMONTH`); every day in a 7 x n grid (cell 4 columns x 32 rows from column 2, row 48): cover `FXSCDAY`, silhouette `FXSCMSK`, then the number (one digit `FXMIDN`, two digits `FXNUM`); icons from `ICON.PT1` (96 records: icons 1..87 are records 0..86, icons 98..106 are records 87..95).
-- Script variables: `SCHD_OPEN` fills `SCH_STARTDAY[0..2]`, `SCH_ENDDAY[0..2]`, `SCH_COUNT` (lines of 10 days; a rest of up to 3 days joins the line before). `MAINLOOP` reads them for `SCHD_ICON`. The Python mirror (`tools/schedcheck.py`) checks the line split, the grid, the number field, the icon record numbers and the span limits (`tests/test_schedule.py`, 8 tests).
+- Script variables: `SCHD_OPEN` fills `SCH_STARTDAY[0..2]`, `SCH_ENDDAY[0..2]`, `SCH_COUNT` (lines of 10 days; a rest of up to 3 days joins the line before). `MAINLOOP` reads them for `SCHD_ICON`.
 - Not done / not verified: nothing compiled or run, nothing seen on screen. Icons 88..97 (the original's `ICON88` bank, sun and similar) are not in this data set, so they draw nothing. Frame art is the real `FXSCHD` picture, but its position relative to the text window and the colours are untested; `PT_VRAM_ID_ALL_ASSIGN`, `VTXSIZ` and `VTXCOL` have no meaning on this screen and are skipped. The helpers around the window that `MAINLOOP` needs next (`SCHED_MAIN` runs `ITEMPRN` / `ITEMSLCT`, `TXSLCT`, `CVT_*`) are not ported. The 62-day cap on the draw loop is a safety limit of the port, not in the original.
 
 ## Parked: pattern put family and virtual VRAM (tier 3, nothing written)
@@ -419,8 +419,8 @@ building on it.
   Words are still laid out whole before they are drawn, so the first glyph of a word appears when the word ends (a blank or the end of the string), not as each
   letter arrives; the per-glyph pauses inside the word are right but a long word with no blank (or a text string that ends in a word that is flushed later) shows up late.
 - Not verified: nothing compiled or run. Playtest checks: a dialogue line should type out at about 30 characters a second (2 ticks each); a `TXF(12)` mode
-  (battle text) should print at once; START should dump the rest of a line. `tools/txfeedcheck.py` mirrors the rules and `tests/test_txfeed.py` (11 tests,
-  `python -m unittest tests.test_txfeed`) passes; that is a Python copy and cannot find a C typing slip.
+  (battle text) should print at once; START should dump the rest of a line.
+
 
 ## Name codes and the name entry child - in progress
 - Name codes, written, `gcc -fsyntax-only` clean on `prims.c`, not run: `@R` prints `NAME_FIRST` and `@F` prints `NAME_FAMILY` (`BBTEXT.ASM` `NAME_PUTS`; the source comment calls `@F` the
@@ -440,7 +440,7 @@ building on it.
 - Shared edits: `src/wingrp.c/.h` got two exported functions at the end (`wingrp_open_frame`, `wingrp_text_or`; nothing existing changed); `src/game.c` (include, `iconwin_init();` after `schedule_init();`);
   `iconwin` in `CMakeLists.txt` and `psp/Makefile`; one `prim` row in `tools/port-map.csv`; indicator regenerated (MAINLOOP 81% to 82% native, the `PRICON` gap is gone).
 - Deviations: row count limited to 0..10; `ICON.PT1` is read per window and freed again; icons 88..97 draw nothing (no ICON88 file in the data set, as in `schedule.c`).
-- Not verified: `gcc -fsyntax-only -Wall -Wextra` is clean on `iconwin.c`, `wingrp.c`, `game.c`; nothing was linked or run. `tools/iconwincheck.py` / `tests/test_iconwin.py` (4 tests) mirror the numbers only.
+- Not verified: `gcc -fsyntax-only -Wall -Wextra` is clean on `iconwin.c`, `wingrp.c`, `game.c`; nothing was linked or run.
   Playtest: open the equipment screen from the main menu; two boxes (weapon, armour) with label, icon, name and description; the icon should sit just right of the label. If the label overlaps the icon,
   the English labels are wider than 4 columns (the original draws the icon over them too). Gray's notes above that say `WIDGR_ARMS` is not done are out of date.
 
@@ -451,7 +451,7 @@ building on it.
 - Deviations (also at the top of `dsksel.c`): pad instead of mouse (UP / DOWN walk the slots and on into the side menu, LEFT / RIGHT jump between list and side menu, CIRCLE chooses, CROSS cancels like the right button; the cursor starts on slot 1 and keeps its place between calls); no corner ornaments (`PT_FRM_KAZARI` 12); the covered screen areas are saved with `gfx_get` instead of pattern banks 0 and 1; the name is cut at 20 bytes (the original joins first name, "・" and family name first; the join belongs to `FFDISK(3)`, which is not done); the side menu area saved is at least 67 high as in the original.
 - Shared edits: `src/wingrp.c/.h` got `wingrp_frame_gold()` (the gold frame without the saved-area list) and `wingrp_text_or_col()` appended; nothing existing changed.
 - Still not done around it: `FFDISK(1,2,3)` (save, load, check) answers "no save", so from the pray menu the list opens but a save ends in "disk error" and a load in "nothing recorded". That is next. `PARC(2,201..203)` (user disk) are answered as before. The load-exits tool still lists the `PARC` calls of SCNSYUGO as not native because it counts a primitive as native only when it is fully bound; the calls it makes (2 to 9) are bound now.
-- Not verified: nothing compiled into a running game. `gcc -fsyntax-only -Wall -Wextra` is clean on `dsksel.c`, `wingrp.c`, `prims.c`, `game.c`; `dsksel.c` ran in `tools/dsksel_harness.c` (pad moves, text positions, area restore all asserted). `tests/test_dsksel.py` (9 tests) mirrors the numbers in Python. Playtest: pray (command 8) -> record time: the list should open at the lower left with ten empty numbered rows and a one-row side menu "Quit" / "Cancel"; the gold cursor should move with UP / DOWN, RIGHT should jump to the side item.
+- Not verified: nothing compiled into a running game. `gcc -fsyntax-only -Wall -Wextra` is clean on `dsksel.c`, `wingrp.c`, `prims.c`, `game.c`; `dsksel.c` ran in `tools/dsksel_harness.c` (pad moves, text positions, area restore all asserted). Playtest: pray (command 8) -> record time: the list should open at the lower left with ten empty numbered rows and a one-row side menu "Quit" / "Cancel"; the gold cursor should move with UP / DOWN, RIGHT should jump to the side item.
 
 ## Script helper primitives (`src/helpers.c`) - written, not compiled
 
@@ -509,7 +509,7 @@ Guesses to check on playtest: text colours 15 / 14 and key colours (palette reco
   tone records of 10 bytes (id + nine OPL bytes) ending with `00 FF`. Each effect is one part in the same command language as the songs (FF tone, FD volume,
   F2/F1 LFO, DA portamento, F9/F8/F3 loops, 80 end), so `pmd.c` plays it with the existing part and voice code on a separate voice mixed over the song
   (and without a song). A new effect cuts the one still sounding. Tempo: the driver default (timer B 200).
-- `tools/efccheck.py` and `tests/test_efc.py` check the layout and walk all 16 effects with the command lengths (all end cleanly on an 80, use tones that exist,
+
   1 pass = 18 to 267 ticks).
 - Not verified: nothing compiled or heard. The original hands the number to the resident driver (DSOUND.ASM `SNDON` = `FM_EFFECT_ON`); how loud it mixes an effect
   against the song is not known (same level as a song part here). Effect 10 selects tone 109 (`FF 6D`), which the file does not carry: `song_tone()` then uses the
@@ -519,7 +519,7 @@ Guesses to check on playtest: text colours 15 / 14 and key colours (palette reco
 ## Multi-item window `src/itemwin.c` (2026-11-26) - written, not compiled, not run
 Binds `ITEMSLCT`, `ITEMST` (also `ITEMST(99)`), `ITEMPRN` 1..6 from `WIDMULT.ASM` + `WIDFREAM.ASM`. Result in `ISITM`: item index over all pages, -1 cancel, -2 "Weapon off", -3 "Armor off".
 - Pad: D-pad moves to the nearest box, CIRCLE chooses (white blink, 2 x 6 ticks), CROSS cancels (only if the cancel box is on), L / R trigger changes page.
-- Layout, paging and box positions are mirrored in `tools/itemwincheck.py` (tests pass). The cancel / expand boxes stay where page 0 put them, as in the original (`PAGE_RECMAX[0]`).
+The cancel / expand boxes stay where page 0 put them, as in the original (`PAGE_RECMAX[0]`).
 - Not drawn: corner ornaments (`PT_FRM_KAZARI`), mini font (8x16 font instead; gold has a "G" unit mark guessed); captions of the boxes are not centred. Parameter label and value are one string.
 - Guesses: default of `ITEMPRN(6)` page keep is off; `ITEMST` sets `ISITM` as `ITEMSLCT` does.
 - The frame bottom border is at y+h-4..y+h-1 (source); `wingrp.c` draws it 3 px higher (Violet's note).
@@ -554,7 +554,7 @@ Binds `ITEMSLCT`, `ITEMST` (also `ITEMST(99)`), `ITEMPRN` 1..6 from `WIDMULT.ASM
 - Assumption: the Japanese source cuts a line exactly at the width. The English text is long lines meant to wrap, so a line breaks at the last blank within the width. The English `ENDING.COM` is not in the sources.
 - Small additions elsewhere: `gfx_text_mask()` in `src/gfx.c` (the glyph code drawing into a byte buffer), `host_edit_get/set/expand` and `prims_wait_ticks` in `src/prims.c`, `src/prims.h`.
 - Not done: 7, 12, 13 (staff roll: used by `EESTAF`), the 16x16 two byte characters. `PIC` still lacks something `EEGIRL` calls (the load-exits tool counts one `PIC` call as missing in each of `EEGIRL`, `EEGIRB`, `EEGIRC`): next to find out.
-- Not verified: nothing compiled or run. `tools/endingcheck.py` mirrors the line cutting and the timing rules (`tests/test_ending.py`, 9 tests). The indicator headline does not move: `PARC` stays "partial" as a whole primitive.
+- Not verified: nothing compiled or run. The indicator headline does not move: `PARC` stays "partial" as a whole primitive.
 
 ## Tournament bracket `WWTOUR` (`src/tour.c`) - written, not compiled; SSTOUR wired
 - All 13 functions of `KOSO4/WIDTOUR.ASM`: entry table and name boxes (`WWTOUR(3,4,10)`), pairing per round (8, 4, 2, 1 matches; `5`, `6`, `8`, `12`), win / loss table,
@@ -566,7 +566,7 @@ Binds `ITEMSLCT`, `ITEMST` (also `ITEMST(99)`), `ITEMPRN` 1..6 from `WIDMULT.ASM
   `prims_wait_ticks`, so START cuts it short.
 - Wired: `SSTOUR` (added to `WIRED`). It was the load target of `SSRUNS` and `SSBATL`. Still silent inside it: `GR_F(3)` twice (line 1210, 1225) and `TXF(4, STR_WORK, 20)` (line 678).
 - New exit after wiring it: `SSBFIN` (see `docs/load-exits.md`). `EETN01/02/05/06` in the list are not real blockers: those scripts do not exist in the English data.
-- Not verified: nothing compiled or run. `tools/tourcheck.py` mirrors the bracket logic and `tests/test_tour.py` (15 tests: tables, pairing, a random full tournament,
+- Not verified: nothing compiled or run.
   attributes) passes; it cannot find a C typing slip or a wrong pixel.
 
 ## The warrior pilgrimage map window `src/musya.c` (2026-11-26) - stage 1, syntax checked, host rendered, not run in the game
@@ -627,7 +627,7 @@ at once. Wire it when walking works. Also still missing for `RPGRUN`: `WWFRAME` 
 - Layout (written at the top of `savedata.c`): 58 byte header (name, date), 10 parameter blocks (10, 45, 2, 19, 5, 22, 161, 7, 147, 14 words), four 32 byte name buffers, `ROOM_PIC`, `DRESS_NUM`, dress / equip / arms with texts, `ITEM_MAX`, 50 items with texts, the health care text. 6930 bytes in all.
 - The blocks are the variables `pcalc_para_clear()` already names. Words of the technical block that no script variable names (`V_KOGK_KIN`, `T_BK_*`, `H_BK_*`) are kept inside `pcalc.c`; `pcalc_hidden_cell()` gives access. Item and equipment texts come from `items.c` (`items_text_ptr`) and are republished after a load. `FFDISK(3)` hands the name over as "first family" (a text handle in DI); the data select window cuts it at 20 bytes.
 - **Names:** `NAME_FIRST` and `NAME_FAMILY` are two words each in the EXE's symbol table (the original stores two pointers), so the in-place `STRCOPY` kept only 3 letters of a name ("Olive" became "Oli"). They now live in four 32 byte buffers in `savedata.c`, reached through `savedata_strvar` / `savedata_strcopy`, which `game_strvar`, `p_STRCOPY` and `game_set_strvar` call first. This also serves the name entry child (`namein.c`) and `@R` / `@F`.
-- Checked on the host with the real `symtab.c`, `fs.c`, `items.c`, `pcalc.c` (`tools/savedata_harness.c`): each of the 8 saves in `data/` decodes and re-encodes byte for byte; each loads into the script variables and saves again byte for byte (this includes the hidden technical cells, the item texts and the names). `tests/test_savedata.py` parses the same files with an independent reader (size, block lengths, header date equals the calendar block).
+- Checked on the host with the real `symtab.c`, `fs.c`, `items.c`, `pcalc.c` (`tools/savedata_harness.c`): each of the 8 saves in `data/` decodes and re-encodes byte for byte; each loads into the script variables and saves again byte for byte (this includes the hidden technical cells, the item texts and the names).
 - Deviations: the original raises BBERROR 101 on a disk error, here `FFDISK` answers 1. No disk change (`FFDISK(4)` still says "no floppy").
 - Not verified: not compiled into the running game, nothing on the PSP (file writes go through `fs_write_loose`). Playtest: pray (command 8) -> record -> slot -> the list now shows your F101..F110 saves with date and name; picking one in "load" should bring that game back (the script reloads the main screen). Things I could not check: whether script state kept outside the variables (open windows, the music, the calendar's cached strings) needs a refresh after a load; the original reloads the screen after `FFDISK(2)`, and so does the script.
 
