@@ -9,6 +9,7 @@
  */
 #include "platform.h"
 #include "gfx.h"
+#include "gfx_cpu.h"
 #include "pmd.h"
 #include "music.h"
 #include "log.h"

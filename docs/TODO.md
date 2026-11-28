@@ -36,6 +36,22 @@ Format: `- [ ] **Title** (area; targets) - what is wrong / what to do. Reference
   "Daughter faces", "Show paintings", "Marriage", "Harvest Festival", "Set ending..."; `TEST02` has the event flag / parameter
   windows `URAURA_*`). Fix what is silent or wrong against the scripts' own primitives. The two chooser labels are the port's own text.
 
+- [ ] **All PSP rendering on the GE** (video; PSP only) - plan in `docs/GE-RENDERER-PLAN.md`. Step 0 done, step 1 (seam) and step 2
+  (frame, final pass, clear, box; `gfx_ge.c`) written, not compiled. Step 3 (`ge_texcache.c`, `gfxb_put`) written, not compiled. Step 4 (text, `gfxb_glyph`) written, not compiled. Step 5 (surfaces, `gfxb_copy`) written, not compiled. Step 6 (box_xor, checker, bits_put) written, not compiled. Step 7 (saved areas, `gfxb_get`, `gfxb_pixel`, `girlwin.c` canvas) written, not compiled. Step 8 (dissolve, `gfxb_copy_masked`) written, not compiled. Step 9 (audit, `ge:` counters on the perf line) written, not compiled. All steps written: next is the first PSP build and playtest; report the log lines `ge: stub`, `ge: texcache`, `ge: saved areas` and the perf line. Open from step 7: `prims.c` `telop_put` reads `pix` of bank records on the CPU (wrong for a record made by `PTGT` on the PSP); saved areas are 2 bytes per pixel in RAM, watch memory.
+  **Requirements for every agent that works on this task (set by the user, 2026-11-28):**
+  1. **Read the PSP documents in full before planning or writing any GE code.** Not by keyword search or grep of snippets:
+     `PSP_DOCS` graphics (`GE-Overview`, `libgu-Overview`, the `libgu-Reference` entries you use) and all of
+     `psp-hardware/gpu` (ge-overview, display-lists, block-transfers, raster-pipeline, texture-cache, image-formats).
+     A plan or change that rests on skimmed text is rejected. Cite the page for each design decision.
+  2. **No VRAM stuffing.** VRAM holds render targets only (display buffers and drawing surfaces). Textures, CLUTs, vertex data,
+     display lists, glyphs and saved areas live in main RAM: the GE reads them from there at a slightly reduced rate. Do not
+     design around VRAM capacity. Source graphics go through the RAM texture cache of the plan, whose size the code
+     decides and the perf log reports.
+  3. **Zero CPU fallbacks on the PSP.** The CPU renderer is deleted from the PSP build. No old path, no side-by-side mode, no
+     "temporary" CPU drawing, no CPU pixel readback of the screen (except the documented rare `gfx_pixel`). Every step
+     replaces a stub outright. If something cannot be done on the GE, say so and ask; do not add a CPU workaround.
+  The SDL target keeps `src/gfx_cpu.c`; that is the only CPU renderer left.
+
 ## Done
 
 - [x] 2026-11-27 `@1..@9` text window switch (guard talk, `SCNCASTL`): `host_direct()` now selects the window (`prims.c`). Written, not tested in the game.

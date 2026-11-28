@@ -63,44 +63,27 @@ static int clampi(int v, int lo, int hi) { return v < lo ? lo : (v > hi ? hi : v
 
 /* ---------------------------------------------------------------- canvas: a copy of a screen rectangle */
 
-typedef struct { Pat p; int x0, y0, w, h; } Cv;
+/* A canvas is a rectangle of the screen that parts are put into, clipped to it. It used to be a CPU copy of the rectangle (gfx_get)
+ * that was composed on and put back; the pixels of a saved area are not readable on the PSP (the GE keeps them), so the parts
+ * are drawn straight on the target with gfx_put_clip(). Nothing is presented in between, so the result is the same. */
+typedef struct { int x0, y0, w, h; } Cv;
 
 static int cv_open(Cv *c, int xc, int y, int wc, int h)
 {
     c->x0 = xc * 8; c->y0 = y; c->w = wc * 8; c->h = h;
-    return gfx_get(&c->p, c->x0, c->y0, c->w, c->h);
+    return 0;
 }
 
 /* put s at its own stored origin (screen coordinates), clipped to the canvas */
 static void cv_put(Cv *c, const Pat *s, int masked)
 {
-    int row, col, sx, sy, w;
-    if (!c->p.pix || !s || !s->pix) return;
-    w = s->wb * 8;
-    sx = s->xb * 8 - c->x0;
-    sy = s->y - c->y0;
-    for (row = 0; row < s->h; row++) {
-        const u8 *src = s->pix + (size_t)row * (size_t)w;
-        const u8 *msk = (masked && s->mask) ? s->mask + (size_t)row * (size_t)w : NULL;
-        int dy = sy + row;
-        u8 *dst;
-        if (dy < 0 || dy >= c->h) continue;
-        dst = c->p.pix + (size_t)dy * (size_t)c->w;
-        for (col = 0; col < w; col++) {
-            int dx = sx + col;
-            if (dx < 0 || dx >= c->w) continue;
-            if (msk && msk[col]) continue;          /* mask 1 = transparent */
-            dst[dx] = src[col];
-        }
-    }
+    int clip[4];
+    if (!s || !s->pix) return;
+    clip[0] = c->x0; clip[1] = c->y0; clip[2] = c->x0 + c->w - 1; clip[3] = c->y0 + c->h - 1;
+    gfx_put_clip(s, s->xb * 8, s->y, masked && s->mask != NULL, clip);
 }
 
-static void cv_close(Cv *c)
-{
-    if (!c->p.pix) return;
-    gfx_put(&c->p, c->x0, c->y0, 0);
-    pat_free(&c->p);
-}
+static void cv_close(Cv *c) { (void)c; }
 
 /* load name.PT1 into a private bank, put its first image on the canvas and free it again */
 static void put_file(Cv *c, const char *name, int masked)
@@ -279,10 +262,14 @@ static void girl_full(void)
 static void girl_dameg(void)
 {
     Cv c;
+    /* The clean-up used to run after the parts were composed on the canvas copy and was then covered by the canvas put-back
+     * inside the canvas rectangle. The parts are drawn straight on the screen now, so it runs first: outside the rectangle it
+     * acts as before, inside it is covered by the parts (deviation: pixels the parts do not cover show the cleaned slab
+     * instead of the old screen). */
+    if (g_smooth) clean_middle_slab();
     if (cv_open(&c, 20, 200, 60, 200) != 0) return;
     put_wall60(&c);
     put_file(&c, "GIRL10X1", 1);                    /* PT_GIRL_SLEEP_BED */
-    if (g_smooth) clean_middle_slab();
     cv_close(&c);
 }
 

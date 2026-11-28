@@ -8,7 +8,7 @@ Script calls native: 98.4%. Native source ported: **31.4%** of 87,272 lines (123
 
 ## Do next: ranked work list
 
-160 items: 0 blocker sub-calls (reach `bb_note_unimplemented`), 0 silent sub-calls (accepted, do nothing), 0 scripts to wire, 4 missing from the data, 123 assembly files with no port, 30 partial port-map rows, 3 admitted approximations. THE SCRIPT SCAN ALONE NEVER MEANS DONE: it only sees unbound calls in wired scripts; the last three kinds are what it cannot see. Score = sum over the wired scripts that need it of 100 / (1 + LOAD depth from the start script), doubled for a blocker, +20 per script this item alone makes fully native. Kind: **blocker** stops or garbles the run, silent = visible effect missing but the run goes on, exit = the run stops with "Next script to port", data = nothing to port. "Unlocks" = scripts that become fully native when this item is done.
+159 items: 0 blocker sub-calls (reach `bb_note_unimplemented`), 0 silent sub-calls (accepted, do nothing), 0 scripts to wire, 4 missing from the data, 123 assembly files with no port, 30 partial port-map rows, 2 admitted approximations. THE SCRIPT SCAN ALONE NEVER MEANS DONE: it only sees unbound calls in wired scripts; the last three kinds are what it cannot see. Score = sum over the wired scripts that need it of 100 / (1 + LOAD depth from the start script), doubled for a blocker, +20 per script this item alone makes fully native. Kind: **blocker** stops or garbles the run, silent = visible effect missing but the run goes on, exit = the run stops with "Next script to port", data = nothing to port. "Unlocks" = scripts that become fully native when this item is done.
 
 | # | Score | Kind | Item | Depth | Scripts | Calls | Unlocks | Handler / sites | What the PC-98 doc says |
 |---|---|---|---|---|---|---|---|---|---|
@@ -40,17 +40,16 @@ Script calls native: 98.4%. Native source ported: **31.4%** of 87,272 lines (123
 | 26 | 32 | partial | `finish `PM2/KOSO4/WIDSLCT.ASM`` | - | 0 | 0 | - | prims.c, 1288 lines | plain native selection window |
 | 27 | 32 | asm | `port `PM2/KOSO2/PLTEFC.ASM`` | - | 0 | 0 | - | 1266 lines, named in src/*.c: map it? | no row in tools/port-map.csv |
 | 28 | 32 | partial | `finish `PM2/KOSO9/WIDNAME.ASM`` | - | 0 | 0 | - | namein.c, 1265 lines | name keys (English letters/symbols table from NAMEIN.COM), 15 letter limit, empty name refused; no colour overlap, no forbidden-name list |
-| 29 | 30 | approx | `helpers.c:172` | - | 0 | 0 | - | helpers.c:172 (unfinished) | demo mode is not ported: always "normal" |
-| 30 | 30 | approx | `prims.c:1346` | - | 0 | 0 | - | prims.c:1346 (unfinished) | @1..@9 = WID_TEXT_STRIME: TKTSTL (window selection itself is not done here) |
-| ... | | | 130 more items below the cut (`--top N`) | | | | | | |
-## Admitted approximations in the source (3 comments)
+| 29 | 30 | approx | `helpers.c:130` | - | 0 | 0 | - | helpers.c:130 (unfinished) | demo mode is not ported: always "normal" |
+| 30 | 30 | asm | `port `PM2/KOSO/CHILD.ASM`` | - | 0 | 0 | - | 1191 lines, named in src/*.c: map it? | no row in tools/port-map.csv |
+| ... | | | 129 more items below the cut (`--top N`) | | | | | | |
+## Admitted approximations in the source (2 comments)
 
 Comments in `src/*.c` that call themselves a stand-in, deviation, unconfirmed or not done. They sit inside handlers the script scan counts as native, so nothing above sees them. Fix list for fidelity once the blockers are gone; "unfinished" first.
 
 | Kind | Where | Comment |
 |---|---|---|
-| unfinished | helpers.c:172 | demo mode is not ported: always "normal" |
-| unfinished | prims.c:1346 | @1..@9 = WID_TEXT_STRIME: TKTSTL (window selection itself is not done here) |
+| unfinished | helpers.c:130 | demo mode is not ported: always "normal" |
 | deviation | musya.c:456 | GRAND_LEVEL_AJAST: the girl standing in a marsh / snow field is drawn one chip lower (grand level -1); walking sideways into |
 
 ### Rows of `tools/port-map.csv` still marked partial

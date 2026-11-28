@@ -88,6 +88,7 @@ static u32 hund(u64 us, u32 frames) { return (u32)((us + 5ull * frames) / (10ull
 
 #ifdef PSP
 int psp_mem_sample(u32 *total_free, u32 *top_block, u32 *in_use, u32 *arena);   /* psp/src/mem_psp.c (mallinfo + sbrk, as nh_psp) */
+void psp_ge_stats(char *b, unsigned n);                                          /* psp/src/gfx_ge.c: texture cache, list flushes, surfaces, saved areas */
 #endif
 
 static void mem_text(char *b, size_t n)
@@ -100,6 +101,10 @@ static void mem_text(char *b, size_t n)
     } else {                                                /* calibration failed: kernel figures only (outside the heap block) */
         snprintf(b, n, "heap_free=unavailable partition_free=%u KB partition_max_block=%u KB",
                  (u32)(sceKernelTotalFreeMemSize() / 1024), (u32)(sceKernelMaxFreeMemSize() / 1024));
+    }
+    {
+        size_t l = strlen(b);
+        if (l + 4 < n) { b[l++] = ' '; b[l++] = '|'; b[l++] = ' '; b[l] = 0; psp_ge_stats(b + l, (unsigned)(n - l)); }
     }
 #else
     b[0] = 0;

@@ -4,9 +4,8 @@
 #include "common.h"
 #include "pt1.h"
 
-extern u8  gfx_fb[GFX_H][GFX_W];
 extern u32 gfx_clut[256];       /* ABGR8888 (16-byte aligned), entries 16..255 are black */
-extern int gfx_dirty;
+extern int gfx_dirty;           /* the shown screen changed (set by every drawing call on the screen target; modules may set it too) */
 
 void gfx_init(void);
 void gfx_clear(int color);
@@ -21,7 +20,7 @@ void gfx_text_mask(int x, int y, const char *s, u8 *dst, int w, int h);   /* gly
 /* Drawing surfaces. Every drawing call above (gfx_put, gfx_box, gfx_text, gfx_clear, gfx_get, ...) and every call below that
  * does not name a surface works on the current target. The screen is the surface that is shown. The others are off-screen
  * 640x400 planes (virtual VRAM of PIC 8..13, the animation planes of WWANIME). Nothing outside gfx.c / the target's
- * renderer may touch pixel memory: all drawing goes through these calls, so a target can keep the surfaces anywhere
+ * backend (gfx_backend.h) may touch pixel memory: all drawing goes through these calls, so a target can keep the surfaces anywhere
  * (the PSP keeps them on the GE). */
 enum { GFX_CUR = -1, GFX_SCREEN = 0, GFX_VIRT, GFX_PLANE_A, GFX_PLANE_B, GFX_NSURF };
 int  gfx_set_target(int surf);                                   /* returns the previous target; GFX_CUR just returns it */

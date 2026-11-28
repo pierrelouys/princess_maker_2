@@ -7,6 +7,7 @@
  */
 #include "perf.h"
 #include "pt1.h"
+#include "gfx_backend.h"
 
 #define HDR 12
 #define MAX_DIM 1024
@@ -43,6 +44,7 @@ static int unpack(const u8 *src, u32 srclen, u8 *out, u32 cap)
 void pat_free(Pat *p)
 {
     if (!p) return;
+    if (p->pix) gfxb_pix_free(p->pix);
     free(p->pix); free(p->mask);
     p->pix = NULL; p->mask = NULL;
 }

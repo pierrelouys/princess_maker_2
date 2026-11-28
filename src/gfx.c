@@ -1,6 +1,8 @@
-/* gfx.c - software drawing into the indexed frame buffer. */
+/* gfx.c - the gfx.h API: palette and fade, font and glyph layout, target bookkeeping, perf counters. The pixels are drawn
+ * by the target's backend (gfx_backend.h: CPU on the generic target, the GE on the PSP). */
 #include "perf.h"
 #include "gfx.h"
+#include "gfx_backend.h"
 #include "fs.h"
 #include "gaiji.h"
 
@@ -18,21 +20,18 @@ static void font_patch(void)
     memcpy(g_font + ('m' - 0x20) * 8, GM, 8);
     memcpy(g_font + ('w' - 0x20) * 8, GW, 8);
 }
-u8  gfx_fb[GFX_H][GFX_W] __attribute__((aligned(16)));   /* the screen surface */
 u32 gfx_clut[256] __attribute__((aligned(16)));
 int gfx_dirty = 1;
 
-/* The off-screen surfaces (GFX_VIRT, GFX_PLANE_A, GFX_PLANE_B) and the current drawing target. */
-static u8 g_surf_mem[GFX_NSURF - 1][GFX_H][GFX_W];
-static u8 (*g_tgt)[GFX_W] = gfx_fb;
+/* The current drawing target. The screen is the surface that is shown; the others are off-screen planes. */
 static int g_tgt_id = GFX_SCREEN;
-#define DIRTY() do { if (g_tgt_id == GFX_SCREEN) gfx_dirty = 1; } while (0)
+#define DIRTY_S(s) do { if ((s) == GFX_SCREEN) gfx_dirty = 1; } while (0)
 
-static u8 (*surf_ptr(int id))[GFX_W]
+static int rs(int surf)                                  /* resolve GFX_CUR and out-of-range ids */
 {
-    if (id == GFX_CUR) return g_tgt;
-    if (id <= GFX_SCREEN || id >= GFX_NSURF) return gfx_fb;
-    return g_surf_mem[id - 1];
+    if (surf == GFX_CUR) return g_tgt_id;
+    if (surf <= GFX_SCREEN || surf >= GFX_NSURF) return GFX_SCREEN;
+    return surf;
 }
 
 int gfx_set_target(int surf)
@@ -40,7 +39,6 @@ int gfx_set_target(int surf)
     int prev = g_tgt_id;
     if (surf == GFX_CUR || surf < 0 || surf >= GFX_NSURF) return prev;
     g_tgt_id = surf;
-    g_tgt = surf_ptr(surf);
     return prev;
 }
 
@@ -75,15 +73,25 @@ static void refresh(void)
     gfx_dirty = 1;
 }
 
+static u8 g_font16[96 * 16];
+static int g_font16_real;               /* g_font16 holds the real 8x16 table of PM2.EXE, not the doubled 8x8 one */
+static void font16_from8(void)
+{
+    int ch, r;
+    for (ch = 0; ch < 96; ch++)
+        for (r = 0; r < 16; r++) g_font16[ch * 16 + r] = g_font[ch * 8 + (r >> 1)];
+}
+
 void gfx_init(void)
 {
-    memset(gfx_fb, 0, sizeof(gfx_fb));
-    memset(g_surf_mem, 0, sizeof(g_surf_mem));
-    g_tgt = gfx_fb; g_tgt_id = GFX_SCREEN;
+    g_tgt_id = GFX_SCREEN;
+    gfxb_init();
     gfx_default_palette();
     memcpy(g_font, g_font_fallback, sizeof(g_font));    /* text works before any game file is read */
     font_patch();
+    font16_from8();
     g_font_ok = 1;
+    gfx_dirty = 1;
 }
 
 void gfx_default_palette(void) { gfx_palette_set(DEFAULT_PAL); }
@@ -160,84 +168,21 @@ void gfx_hsb_palette(const u16 hsb[48], u8 out[16][3])
     }
 }
 
-static void gfx_clear_impl(int color)
+
+void gfx_clear(int color)
 {
-    memset(g_tgt, color & 15, sizeof(gfx_fb));
-    DIRTY();
+    PERF_ENTER(PF_BLIT);
+    gfxb_clear(g_tgt_id, color);
+    DIRTY_S(g_tgt_id);
+    PERF_LEAVE();
 }
-
-static void gfx_put_impl(const Pat *p, int x, int y, int masked, const int *clip)
-{
-    int w, row, col, x0, x1, y0, y1;
-    if (!p || !p->pix) return;
-    w = p->wb * 8;
-    x0 = x < 0 ? -x : 0;
-    y0 = y < 0 ? -y : 0;
-    x1 = (x + w > GFX_W) ? GFX_W - x : w;
-    y1 = (y + p->h > GFX_H) ? GFX_H - y : p->h;
-    if (clip) {                                   /* clip = {x1, y1, x2, y2} inclusive, in screen pixels */
-        if (x0 < clip[0] - x) x0 = clip[0] - x;
-        if (y0 < clip[1] - y) y0 = clip[1] - y;
-        if (x1 > clip[2] - x + 1) x1 = clip[2] - x + 1;
-        if (y1 > clip[3] - y + 1) y1 = clip[3] - y + 1;
-    }
-    for (row = y0; row < y1; row++) {
-        const u8 *src = p->pix + (size_t)row * (size_t)w;
-        const u8 *msk = (masked && p->mask) ? p->mask + (size_t)row * (size_t)w : NULL;
-        u8 *dst = &g_tgt[y + row][0];
-        if (msk) {
-            for (col = x0; col < x1; col++)
-                if (!msk[col]) dst[x + col] = src[col];
-        } else {
-            for (col = x0; col < x1; col++) dst[x + col] = src[col];
-        }
-    }
-    DIRTY();
-}
-
-static int gfx_get_impl(Pat *out, int x_px, int y, int w_px, int h)
-{
-    int row;
-    memset(out, 0, sizeof(*out));
-    if (w_px <= 0 || h <= 0) return -1;
-    w_px = (w_px + 7) & ~7;
-    out->pix = (u8 *)calloc((size_t)w_px * (size_t)h, 1);
-    if (!out->pix) return -1;
-    out->xb = x_px / 8; out->y = y; out->wb = w_px / 8; out->h = h;
-    for (row = 0; row < h; row++) {
-        int sy = y + row, col;
-        if (sy < 0 || sy >= GFX_H) continue;
-        for (col = 0; col < w_px; col++) {
-            int sx = x_px + col;
-            if (sx >= 0 && sx < GFX_W) out->pix[(size_t)row * (size_t)w_px + (size_t)col] = g_tgt[sy][sx];
-        }
-    }
-    return 0;
-}
-
-static void gfx_box_impl(int x1, int y1, int x2, int y2, int color)
-{
-    int y, x;
-    if (x1 > x2) { int t = x1; x1 = x2; x2 = t; }
-    if (y1 > y2) { int t = y1; y1 = y2; y2 = t; }
-    if (x1 < 0) x1 = 0;
-    if (y1 < 0) y1 = 0;
-    if (x2 >= GFX_W) x2 = GFX_W - 1;
-    if (y2 >= GFX_H) y2 = GFX_H - 1;
-    for (y = y1; y <= y2; y++)
-        for (x = x1; x <= x2; x++) g_tgt[y][x] = (u8)(color & 15);
-    DIRTY();
-}
-
-static void gfx_text_impl(int x, int y, const char *s, int color, int outline);   /* defined with the font code below */
-
-void gfx_clear(int color) { PERF_ENTER(PF_BLIT); gfx_clear_impl(color); PERF_LEAVE(); }
 
 void gfx_put(const Pat *p, int x, int y, int masked)
 {
     PERF_ENTER(PF_BLIT);
     if (p && p->pix) { PERF_COUNT(PC_BLITS, 1); PERF_COUNT(PC_PIXELS, (u32)(p->wb * 8) * (u32)p->h); }
-    gfx_put_impl(p, x, y, masked, NULL);
+    gfxb_put(g_tgt_id, p, x, y, masked, NULL);
+    DIRTY_S(g_tgt_id);
     PERF_LEAVE();
 }
 
@@ -245,7 +190,8 @@ void gfx_put_clip(const Pat *p, int x, int y, int masked, const int clip[4])
 {
     PERF_ENTER(PF_BLIT);
     if (p && p->pix) { PERF_COUNT(PC_BLITS, 1); PERF_COUNT(PC_PIXELS, (u32)(p->wb * 8) * (u32)p->h); }
-    gfx_put_impl(p, x, y, masked, clip);
+    gfxb_put(g_tgt_id, p, x, y, masked, clip);
+    DIRTY_S(g_tgt_id);
     PERF_LEAVE();
 }
 
@@ -253,7 +199,7 @@ int gfx_get(Pat *out, int x_px, int y, int w_px, int h)
 {
     int r;
     PERF_ENTER(PF_BLIT);
-    r = gfx_get_impl(out, x_px, y, w_px, h);
+    r = gfxb_get(g_tgt_id, out, x_px, y, w_px, h);
     PERF_LEAVE();
     return r;
 }
@@ -261,24 +207,59 @@ int gfx_get(Pat *out, int x_px, int y, int w_px, int h)
 void gfx_box(int x1, int y1, int x2, int y2, int color)
 {
     PERF_ENTER(PF_BLIT);
-    gfx_box_impl(x1, y1, x2, y2, color);
-    PERF_LEAVE();
-}
-
-void gfx_text(int x, int y, const char *s, int color, int outline)
-{
-    PERF_ENTER(PF_TEXT);
-    gfx_text_impl(x, y, s, color, outline);
+    gfxb_box(g_tgt_id, x1, y1, x2, y2, color);
+    DIRTY_S(g_tgt_id);
     PERF_LEAVE();
 }
 
 void gfx_hline(int x1, int x2, int y, int color) { gfx_box(x1, y, x2, y, color); }
 
+void gfx_copy(int ssurf, int sx, int sy, int dsurf, int dx, int dy, int w, int h)
+{
+    PERF_ENTER(PF_BLIT);
+    ssurf = rs(ssurf); dsurf = rs(dsurf);
+    gfxb_copy(ssurf, sx, sy, dsurf, dx, dy, w, h);
+    DIRTY_S(dsurf);
+    PERF_LEAVE();
+}
+
+void gfx_copy_masked(int ssurf, int sx, int sy, int dsurf, int dx, int dy, int w, int h, const u8 m4[4])
+{
+    PERF_ENTER(PF_BLIT);
+    ssurf = rs(ssurf); dsurf = rs(dsurf);
+    gfxb_copy_masked(ssurf, sx, sy, dsurf, dx, dy, w, h, m4);
+    DIRTY_S(dsurf);
+    PERF_LEAVE();
+}
+
+void gfx_checker(int x1, int y1, int x2, int y2, int c_odd, int c_even)
+{
+    PERF_ENTER(PF_BLIT);
+    gfxb_checker(g_tgt_id, x1, y1, x2, y2, c_odd, c_even);
+    DIRTY_S(g_tgt_id);
+    PERF_LEAVE();
+}
+
+void gfx_box_xor(int x1, int y1, int x2, int y2, int mask)
+{
+    PERF_ENTER(PF_BLIT);
+    gfxb_box_xor(g_tgt_id, x1, y1, x2, y2, mask);
+    DIRTY_S(g_tgt_id);
+    PERF_LEAVE();
+}
+
+int gfx_pixel(int x, int y) { return gfxb_pixel(g_tgt_id, x, y); }
+
+void gfx_bits_put(const u8 *src, int stride, int w, int h, int dx, int dy, int bitmask, int on, int off)
+{
+    PERF_ENTER(PF_BLIT);
+    gfxb_bits_put(g_tgt_id, src, stride, w, h, dx, dy, bitmask, on, off);
+    DIRTY_S(g_tgt_id);
+    PERF_LEAVE();
+}
+
 /* ---- font ------------------------------------------------------------ */
 int font_ready(void) { return g_font_ok; }
-
-static u8 g_font16[96 * 16];
-static int g_font16_ok;
 
 int font_load(const char *exe_name)
 {
@@ -307,61 +288,95 @@ int font_load(const char *exe_name)
         for (i = 0; i + 96 * 16 <= n; i++) {
             if (d[i + 16] == 0x00 && d[i + 18] == 0x30 && memcmp(d + i, SIG, 32) == 0) {
                 memcpy(g_font16, d + i, sizeof(g_font16));
-                g_font16_ok = 1;
+                g_font16_real = 1;
                 break;
             }
         }
     }
+    if (!g_font16_real) font16_from8();      /* the 8x16 glyphs are the 8x8 ones with every row doubled */
     free(d);
-    return (found || g_font16_ok) ? 0 : -1;
+    return (found || g_font16_real) ? 0 : -1;
 }
 
-/* gfx_text_mask(): the same glyph code drawing into a byte buffer instead of the screen */
+/* gfx_text_mask(): the same glyph layout, drawn into a byte buffer instead of the screen */
 static u8 *g_sink;
 static int g_sink_w, g_sink_h;
 
-static void put_px(int x, int y, int c)
+static void sink_glyph(int x, int y, const u8 *rows, int w, int color)
 {
-    if (g_sink) {
-        if (x >= 0 && x < g_sink_w && y >= 0 && y < g_sink_h) g_sink[(size_t)y * (size_t)g_sink_w + (size_t)x] = (u8)c;
-        return;
+    int r, c;
+    for (r = 0; r < 16; r++) {
+        unsigned bits = (w == 16) ? (((unsigned)rows[r * 2] << 8) | rows[r * 2 + 1]) : rows[r];
+        unsigned top = (w == 16) ? 0x8000u : 0x80u;
+        for (c = 0; c < w; c++) {
+            int px = x + c, py = y + r;
+            if ((bits & (top >> c)) && px >= 0 && px < g_sink_w && py >= 0 && py < g_sink_h)
+                g_sink[(size_t)py * (size_t)g_sink_w + (size_t)px] = (u8)color;
+        }
     }
-    if (x >= 0 && x < GFX_W && y >= 0 && y < GFX_H) g_tgt[y][x] = (u8)c;
 }
 
-static void glyph(int x, int y, int ch, int color)
+static void emit_glyph(int x, int y, const u8 *rows, int w, int color, int rop)
 {
-    const u8 *g;
-    int r, c;
+    if (g_sink) { sink_glyph(x, y, rows, w, color); return; }
+    gfxb_glyph(g_tgt_id, x, y, rows, w, color, rop);
+    DIRTY_S(g_tgt_id);
+}
+
+/* glyph at *p: a gaiji code (0xF0xx of the English build, gaiji.c) is one 16 px glyph from 2 bytes, anything else is an
+ * 8x16 ASCII glyph ('?' outside 0x20..0x7F). */
+static const u8 *glyph_at(const char *p, int *w, int *adv)
+{
+    const u8 *g = gaiji_glyph((u8)p[0], (u8)p[1]);
+    int ch;
+    if (g) { *w = 16; *adv = 2; return g; }
+    ch = (u8)p[0];
     if (ch < 0x20 || ch > 0x7F) ch = '?';
-    g = g_font + (ch - 0x20) * 8;
-    if (g_font16_ok) g = g_font16 + (ch - 0x20) * 16;
-    for (r = 0; r < 16; r++) {
-        u8 bits = g_font16_ok ? g[r] : g[r >> 1];
-        for (c = 0; c < 8; c++)
-            if (bits & (0x80 >> c)) put_px(x + c, y + r, color);
+    *w = 8; *adv = 1;
+    return g_font16 + (ch - 0x20) * 16;
+}
+
+static void text_run(int x, int y, const char *s, int color, int outline, int rop)
+{
+    const char *p;
+    int cx, w, adv;
+    const u8 *g;
+    if (outline) {
+        for (p = s, cx = x; *p; p += adv, cx += w) {
+            g = glyph_at(p, &w, &adv);
+            emit_glyph(cx - 1, y, g, w, 0, GFXB_ROP_COPY);
+            emit_glyph(cx + 1, y, g, w, 0, GFXB_ROP_COPY);
+            emit_glyph(cx, y - 1, g, w, 0, GFXB_ROP_COPY);
+            emit_glyph(cx, y + 1, g, w, 0, GFXB_ROP_COPY);
+        }
+    }
+    for (p = s, cx = x; *p; p += adv, cx += w) {
+        g = glyph_at(p, &w, &adv);
+        emit_glyph(cx, y, g, w, color, rop);
     }
 }
 
-/* 16x16 gaiji glyph (gaiji.c): 2 bytes per row, bit 7 of the first byte is the left pixel */
-static void glyph16(int x, int y, const u8 *g, int color)
+void gfx_text(int x, int y, const char *s, int color, int outline)
 {
-    int r, c;
-    for (r = 0; r < 16; r++) {
-        unsigned bits = ((unsigned)g[r * 2] << 8) | g[r * 2 + 1];
-        for (c = 0; c < 16; c++)
-            if (bits & (0x8000u >> c)) put_px(x + c, y + r, color);
-    }
+    PERF_ENTER(PF_TEXT);
+    text_run(x, y, s, color, outline, GFXB_ROP_COPY);
+    PERF_LEAVE();
+}
+
+/* WIDGRP text with OR (VTXPOR): glyph pixels become (old | colour), the rest stays. */
+void gfx_text_or(int x, int y, const char *s, int color)
+{
+    PERF_ENTER(PF_TEXT);
+    text_run(x, y, s, color & 15, 0, GFXB_ROP_OR);
+    PERF_LEAVE();
 }
 
 /* Draw s with its top left at (x, y) into dst (w x h bytes, row by row); glyph pixels are set to 1. The screen is not touched. */
 void gfx_text_mask(int x, int y, const char *s, u8 *dst, int w, int h)
 {
-    int dirty = gfx_dirty;
     g_sink = dst; g_sink_w = w; g_sink_h = h;
-    gfx_text(x, y, s, 1, 0);
+    text_run(x, y, s, 1, 0, GFXB_ROP_COPY);
     g_sink = NULL;
-    gfx_dirty = dirty;
 }
 
 /* Width of a string in pixels: 8 per byte, except a gaiji code (0xF0xx of the English build) which is one 16 px glyph. */
@@ -373,164 +388,4 @@ int gfx_text_w(const char *s)
         else { w += 8; s++; }
     }
     return w;
-}
-
-static void gfx_text_impl(int x, int y, const char *s, int color, int outline)
-{
-    int cx = x;
-    const char *p;
-    const u8 *g;
-    if (!g_font_ok && !g_font16_ok) return;
-    if (outline) {
-        for (p = s, cx = x; *p; ) {
-            if ((g = gaiji_glyph((u8)p[0], (u8)p[1])) != NULL) {
-                glyph16(cx - 1, y, g, 0);
-                glyph16(cx + 1, y, g, 0);
-                glyph16(cx, y - 1, g, 0);
-                glyph16(cx, y + 1, g, 0);
-                p += 2; cx += 16;
-            } else {
-                glyph(cx - 1, y, (u8)*p, 0);
-                glyph(cx + 1, y, (u8)*p, 0);
-                glyph(cx, y - 1, (u8)*p, 0);
-                glyph(cx, y + 1, (u8)*p, 0);
-                p++; cx += 8;
-            }
-        }
-    }
-    for (p = s, cx = x; *p; ) {
-        if ((g = gaiji_glyph((u8)p[0], (u8)p[1])) != NULL) { glyph16(cx, y, g, color); p += 2; cx += 16; }
-        else { glyph(cx, y, (u8)*p, color); p++; cx += 8; }
-    }
-    DIRTY();
-}
-
-/* ------------------------------------------------------------------ surfaces, copies and pixel logic
- * Everything the rest of the game used to do by writing gfx_fb directly. */
-
-/* MOVEVR / PIC 8..10: pixel rectangle copy between surfaces. Negative origins are ignored, a rectangle that runs past the
- * edge is shortened (source first, then destination). Overlap inside one surface is handled. */
-void gfx_copy(int ssurf, int sx, int sy, int dsurf, int dx, int dy, int w, int h)
-{
-    u8 (*S)[GFX_W] = surf_ptr(ssurf);
-    u8 (*D)[GFX_W] = surf_ptr(dsurf);
-    int y;
-    if (w <= 0 || h <= 0 || sx < 0 || sy < 0 || dx < 0 || dy < 0) return;
-    if (sx + w > GFX_W) w = GFX_W - sx;
-    if (dx + w > GFX_W) w = GFX_W - dx;
-    if (sy + h > GFX_H) h = GFX_H - sy;
-    if (dy + h > GFX_H) h = GFX_H - dy;
-    if (w <= 0 || h <= 0) return;
-    PERF_ENTER(PF_BLIT);
-    if (S == D && dy > sy) { for (y = h - 1; y >= 0; y--) memmove(&D[dy + y][dx], &S[sy + y][sx], (size_t)w); }
-    else for (y = 0; y < h; y++) memmove(&D[dy + y][dx], &S[sy + y][sx], (size_t)w);
-    if (D == gfx_fb) gfx_dirty = 1;
-    PERF_LEAVE();
-}
-
-/* PIC 13 (OVLAP) one dissolve step. Row y of the rectangle (counted from its top) uses the mask byte
- * ror8(m4[y & 3], y & 7); bit 7 of it is the leftmost pixel of each group of 8 (counted from the left of the rectangle).
- * A pixel is copied where its bit is set. */
-void gfx_copy_masked(int ssurf, int sx, int sy, int dsurf, int dx, int dy, int w, int h, const u8 m4[4])
-{
-    u8 (*S)[GFX_W] = surf_ptr(ssurf);
-    u8 (*D)[GFX_W] = surf_ptr(dsurf);
-    int x, y;
-    if (w <= 0 || h <= 0 || sx < 0 || sy < 0 || dx < 0 || dy < 0) return;
-    if (sx + w > GFX_W) w = GFX_W - sx;
-    if (dx + w > GFX_W) w = GFX_W - dx;
-    if (sy + h > GFX_H) h = GFX_H - sy;
-    if (dy + h > GFX_H) h = GFX_H - dy;
-    PERF_ENTER(PF_BLIT);
-    for (y = 0; y < h; y++) {
-        unsigned r = (unsigned)(y & 7);
-        unsigned b = m4[y & 3];
-        u8 mask = (u8)(((b >> r) | (b << (8 - r))) & 0xFF);
-        if (!mask) continue;
-        for (x = 0; x < w; x++)
-            if (mask & (0x80 >> (x & 7))) D[dy + y][dx + x] = S[sy + y][sx + x];
-    }
-    if (D == gfx_fb) gfx_dirty = 1;
-    PERF_LEAVE();
-}
-
-void gfx_checker(int x1, int y1, int x2, int y2, int c_odd, int c_even)
-{
-    int x, y;
-    if (x1 > x2) { int t = x1; x1 = x2; x2 = t; }
-    if (y1 > y2) { int t = y1; y1 = y2; y2 = t; }
-    if (x1 < 0) x1 = 0;
-    if (y1 < 0) y1 = 0;
-    if (x2 >= GFX_W) x2 = GFX_W - 1;
-    if (y2 >= GFX_H) y2 = GFX_H - 1;
-    PERF_ENTER(PF_BLIT);
-    for (y = y1; y <= y2; y++)
-        for (x = x1; x <= x2; x++) g_tgt[y][x] = (u8)((((x + y) & 1) ? c_odd : c_even) & 15);
-    DIRTY();
-    PERF_LEAVE();
-}
-
-void gfx_box_xor(int x1, int y1, int x2, int y2, int mask)
-{
-    int x, y;
-    if (x1 > x2) { int t = x1; x1 = x2; x2 = t; }
-    if (y1 > y2) { int t = y1; y1 = y2; y2 = t; }
-    if (x1 < 0) x1 = 0;
-    if (y1 < 0) y1 = 0;
-    if (x2 >= GFX_W) x2 = GFX_W - 1;
-    if (y2 >= GFX_H) y2 = GFX_H - 1;
-    PERF_ENTER(PF_BLIT);
-    for (y = y1; y <= y2; y++)
-        for (x = x1; x <= x2; x++) g_tgt[y][x] ^= (u8)(mask & 15);
-    DIRTY();
-    PERF_LEAVE();
-}
-
-int gfx_pixel(int x, int y)
-{
-    if (x < 0 || x >= GFX_W || y < 0 || y >= GFX_H) return 0;
-    return g_tgt[y][x];
-}
-
-/* WIDGRP text with OR (VTXPOR). The glyph shape is found by drawing the text in colour 15 on a cleared strip; glyph pixels
- * then get (old | colour) and every other pixel gets its old value back. */
-void gfx_text_or(int x, int y, const char *s, int color)
-{
-    Pat sv;
-    int w, r, c, n = (int)strlen(s);
-    if (n == 0) return;
-    if (gfx_get_impl(&sv, x, y, gfx_text_w(s), 16) != 0) return;
-    w = sv.wb * 8;
-    gfx_box_impl(x, y, x + w - 1, y + 15, 0);
-    gfx_text_impl(x, y, s, 15, 0);
-    for (r = 0; r < 16; r++) {
-        int sy = y + r;
-        if (sy < 0 || sy >= GFX_H) continue;
-        for (c = 0; c < w; c++) {
-            int sx = x + c;
-            u8 old = sv.pix[(size_t)r * (size_t)w + (size_t)c];
-            if (sx < 0 || sx >= GFX_W) continue;
-            g_tgt[sy][sx] = (u8)((g_tgt[sy][sx] == 15) ? ((old | color) & 15) : old);
-        }
-    }
-    DIRTY();
-    pat_free(&sv);
-}
-
-void gfx_bits_put(const u8 *src, int stride, int w, int h, int dx, int dy, int bitmask, int on, int off)
-{
-    int r, c;
-    PERF_ENTER(PF_BLIT);
-    for (r = 0; r < h; r++) {
-        int y = dy + r;
-        if (y < 0 || y >= GFX_H) continue;
-        for (c = 0; c < w; c++) {
-            int x = dx + c;
-            int g = src ? src[(size_t)r * (size_t)stride + (size_t)c] != 0 : 0;
-            if (x < 0 || x >= GFX_W) continue;
-            g_tgt[y][x] = (u8)((g_tgt[y][x] & ~bitmask) | (g ? on : off));
-        }
-    }
-    DIRTY();
-    PERF_LEAVE();
 }
