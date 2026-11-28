@@ -24,6 +24,7 @@
 #include "dsksel.h"
 #include "log.h"
 #include "settings.h"
+#include "pointer.h"
 
 static void win_flush_all(void);     /* text windows: lay out a word that is still being collected */
 
@@ -104,10 +105,16 @@ static int feed_start(int type, u32 *end)
 static void feed_wait(u32 end)
 {
     unsigned n0 = g_start_n;
+    u32 t0 = plat_ticks60(), t1;
     while (!g_feed_cut && (int)(plat_ticks60() - end) < 0) {
         poll();
         if (g_start_n != n0) g_feed_cut = 1;
     }
+    /* Deviation: TIMER1 is paused while characters are typed. The scripts start TIMER1(180..320) before a line and WAIT1XX after
+     * it as the time the line stays up; English lines have 2 to 3 times the characters of the Japanese ones, so at 2 ticks per
+     * character the typing alone used up the timer and the box closed as soon as the last letter appeared. */
+    t1 = plat_ticks60();
+    if ((int)(g_t1 - t0) > 0) g_t1 += t1 - t0;
 }
 
 /* ------------------------------------------------------------------ banks */
@@ -549,10 +556,22 @@ static void cmd_paint(int sel)
     if (p) gfx_put(p, x, y, 1);
 }
 
+/* Command under the pointer (hit test of the button pictures), -1 = none */
+static int cmd_hit(int px, int py)
+{
+    int c, x, y;
+    for (c = 0; c < 9; c++) {
+        const Pat *p = bank_rec_pat(&g_cmdbank, c == 0 ? 3 : 1);
+        cmd_xy(c, &x, &y);
+        if (p && px >= x && px < x + p->wb * 8 && py >= y && py < y + p->h) return c;
+    }
+    return -1;
+}
+
 static int cmd_window(void)
 {
     Pat back;
-    int done = -2, sel;
+    int done = -2, sel, snapped = -1;
     if (!g_cmd_loaded) {
         load_pt1(&g_cmdbank, "FXCMND");
         load_pt1(&g_cmdbank, "FXCMN2");
@@ -563,11 +582,26 @@ static int cmd_window(void)
     memset(&back, 0, sizeof(back));
     gfx_get(&back, CMD_X, CMD_Y0, 160, 160);
     cmd_paint(sel);
+    pointer_show(1);                                     /* MSCSRT: the main screen runs with the mouse cursor */
+    (void)pointer_moved(NULL, NULL);
     while (done == -2) {
         u32 e;
-        int nr = g_cmd_row, nc = g_cmd_col, ns;
+        int nr = g_cmd_row, nc = g_cmd_col, ns, hx, hy, hov = 0;
+        if (sel != snapped) {                            /* the cursor follows the pad's choice: onto the middle of the button */
+            const Pat *bp = bank_rec_pat(&g_cmdbank, sel == 0 ? 3 : 1);
+            int bx, by;
+            snapped = sel; cmd_xy(sel, &bx, &by);
+            if (bp) pointer_set(bx + bp->wb * 4, by + bp->h / 2);
+        }
         plat_frame();
         e = plat_pressed();
+        if (pointer_moved(&hx, &hy)) {                   /* the button under the pointer takes the highlight */
+            int hc = cmd_hit(hx, hy);
+            if (hc == 0) { nr = 2; nc = 0; }
+            else if (hc >= 1 && hc <= 4) { nr = 0; nc = hc - 1; }
+            else if (hc >= 5) { nr = 1; nc = hc - 5; }
+            hov = 1;
+        }
         if (e & PM2_BTN_UP)    { if (nr > 0) nr--; }
         if (e & PM2_BTN_DOWN)  { if (nr < 2) nr++; }
         if (nr < 2) {
@@ -578,9 +612,11 @@ static int cmd_window(void)
             ns = CMD_GRID[nr][nc];                       /* greyed buttons can hold the cursor too */
             g_cmd_row = nr; g_cmd_col = nc; sel = ns;
             cmd_paint(sel);
+            if (hov) snapped = sel;                      /* the mouse chose it: the cursor stays where it is */
         }
         if ((e & PM2_BTN_CIRCLE) && !g_cmd_off[sel]) done = sel;   /* a greyed button cannot be chosen */
     }
+    pointer_show(0);                                     /* MSCSTP */
     gfx_put(&back, CMD_X, CMD_Y0, 0);
     pat_free(&back);
     return done;
@@ -974,8 +1010,18 @@ static void win_newline(Win *w, int soft)
     const WinDef *d = wdef(w);
     w->cx = 0;
     w->soft = soft;
-    if (w->cy + 1 >= d->rows) win_scroll(w);
+    /* TKTLF (TALKER.ASM): on the last row the line counter goes one PAST it (NOW_LIN = MAX_LIN) and nothing scrolls yet; only a
+     * line feed made when it is already past the end scrolls. The pending scroll is done by the next character put
+     * (win_lazy_scroll), so the last line stays fully visible until more text comes. */
+    if (w->cy >= d->rows) { win_scroll(w); w->cy = d->rows - 1; }
     else w->cy++;
+}
+
+/* TK1CHR / TK2WDCHR: a character put with NOW_LIN >= MAX_LIN scrolls first, then goes to the last row, column 0 */
+static void win_lazy_scroll(Win *w)
+{
+    const WinDef *d = wdef(w);
+    if (w->cy >= d->rows) { win_scroll(w); w->cy = d->rows - 1; w->cx = 0; }
 }
 
 static void win_draw_chars(Win *w, const char *s, int n)
@@ -985,7 +1031,9 @@ static void win_draw_chars(Win *w, const char *s, int n)
     for (i = 0; i < n; i++) {
         char t[2];
         u32 end = 0;
-        int fw = feed_start((int)(w - g_win), &end);
+        int fw;
+        win_lazy_scroll(w);
+        fw = feed_start((int)(w - g_win), &end);
         t[0] = s[i]; t[1] = 0;
         gfx_text(win_tx(w) + w->cx * 8, win_ty(w) + w->cy * d->step, t, WIN_TEXT, 0);
         w->cx++;
@@ -1028,6 +1076,7 @@ static void win_space(Win *w)
     const WinDef *d = wdef(w);
     if (w->cx >= d->cols) return;           /* trailing space at the line end: dropped */
     if (w->cx == 0 && w->soft) return;      /* no indent after an automatic wrap */
+    win_lazy_scroll(w);
     w->cx++;
 }
 
@@ -1403,62 +1452,7 @@ static void p_SLCPOS(void)
 #define SLC_ROW0   14       /* first text row below the top of the window */
 #define SLC_PITCH  20
 #define SLC_CUR_W  12       /* how far the pointer reaches beyond the right edge of the window */
-static const u8 MUS_CURSOR[640] = {
-    0x00, 0x00, 0x00, 0x00, 0x10, 0x00, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00,
-    0x04, 0x00, 0x00, 0x00, 0x04, 0x80, 0x00, 0x00, 0x03, 0x40, 0x00, 0x00, 0x01, 0x00, 0x0A, 0x00,
-    0x00, 0xC0, 0x00, 0x00, 0x00, 0x48, 0x00, 0x00, 0x00, 0x34, 0x08, 0x00, 0x00, 0x10, 0x80, 0x00,
-    0x00, 0x08, 0x40, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00, 0x01, 0x00, 0x20, 0x00, 0x10, 0x30, 0x70,
-    0x00, 0x00, 0x88, 0x64, 0x00, 0x00, 0x13, 0x10, 0x00, 0x08, 0x00, 0x06, 0x00, 0x81, 0x44, 0x17,
-    0x00, 0x00, 0x0A, 0x0C, 0x00, 0x80, 0x04, 0x14, 0x00, 0x21, 0x02, 0x28, 0x00, 0x00, 0xC0, 0xD0,
-    0x00, 0x02, 0xC0, 0x2E, 0x00, 0x14, 0xC4, 0x83, 0x00, 0x0A, 0x00, 0x00, 0x00, 0x05, 0x51, 0x5A,
-    0x00, 0x00, 0xAA, 0x00, 0x00, 0x00, 0x01, 0x02, 0x00, 0x00, 0x21, 0x02, 0x00, 0x00, 0x31, 0x80,
-    0xE0, 0x00, 0x00, 0x00, 0xF8, 0x00, 0x00, 0x00, 0x7E, 0x00, 0x00, 0x00, 0x3E, 0x00, 0x00, 0x00,
-    0x3F, 0x80, 0x0A, 0x00, 0x1D, 0xC0, 0x0A, 0x00, 0x06, 0xE0, 0x00, 0x00, 0x07, 0x60, 0x00, 0x00,
-    0x03, 0xB8, 0x00, 0x00, 0x01, 0xDC, 0x0F, 0x80, 0x00, 0x6E, 0xC1, 0xE0, 0x00, 0x70, 0x30, 0x70,
-    0x00, 0x34, 0x10, 0x38, 0x00, 0x13, 0x18, 0x38, 0x00, 0x03, 0x18, 0x7C, 0x00, 0x10, 0x89, 0x1C,
-    0x00, 0x10, 0x33, 0x1C, 0x00, 0x08, 0x60, 0x7C, 0x00, 0x0F, 0xF0, 0x1D, 0x06, 0x23, 0xCA, 0x0C,
-    0x00, 0x20, 0x0C, 0x14, 0x06, 0x20, 0x4E, 0x2C, 0x00, 0x30, 0xC1, 0xD0, 0x00, 0x30, 0x01, 0xEB,
-    0x00, 0x19, 0x01, 0xF1, 0x00, 0x1F, 0x23, 0xD0, 0x00, 0x0F, 0xFF, 0xE0, 0x00, 0x07, 0xFF, 0xCE,
-    0x00, 0x01, 0xFE, 0x02, 0x00, 0x00, 0x00, 0x8A, 0x00, 0x00, 0x10, 0xC0, 0x00, 0x00, 0x00, 0x00,
-    0xC0, 0x00, 0x00, 0x00, 0xF0, 0x00, 0x00, 0x00, 0x7C, 0x00, 0x00, 0x00, 0x34, 0x00, 0x00, 0x00,
-    0x3A, 0x00, 0x0A, 0x00, 0x1B, 0x80, 0x0A, 0x00, 0x0D, 0xC0, 0x0A, 0x00, 0x06, 0xC0, 0x0A, 0x00,
-    0x03, 0x60, 0x00, 0x00, 0x01, 0xB8, 0x00, 0x00, 0x00, 0xDC, 0x89, 0x80, 0x00, 0x68, 0xA0, 0x60,
-    0x00, 0x28, 0x40, 0x30, 0x00, 0x15, 0x10, 0x30, 0x00, 0x02, 0x10, 0x58, 0x00, 0x00, 0x29, 0xE8,
-    0x00, 0x10, 0xB1, 0xBC, 0x00, 0x08, 0x43, 0x68, 0x00, 0x07, 0xF0, 0x3F, 0x07, 0x82, 0x88, 0x0F,
-    0x00, 0x00, 0x04, 0x14, 0x07, 0xA0, 0x00, 0x2C, 0x00, 0x01, 0x42, 0xD0, 0x00, 0x20, 0xC1, 0x0B,
-    0x00, 0x13, 0xC1, 0x17, 0x00, 0x0B, 0x67, 0x33, 0x00, 0x05, 0xFF, 0xE0, 0x00, 0x02, 0xAE, 0x96,
-    0x00, 0x01, 0x54, 0x0E, 0x00, 0x00, 0x01, 0x84, 0x00, 0x00, 0x31, 0xC2, 0x00, 0x00, 0x31, 0x80,
-    0x40, 0x00, 0x00, 0x00, 0x70, 0x00, 0x00, 0x00, 0x3C, 0x00, 0x00, 0x00, 0x34, 0x00, 0x00, 0x00,
-    0x1A, 0x00, 0x0A, 0x00, 0x19, 0x80, 0x0A, 0x00, 0x05, 0xC0, 0x00, 0x00, 0x06, 0x40, 0x00, 0x00,
-    0x03, 0x60, 0x00, 0x00, 0x01, 0x98, 0x00, 0x00, 0x00, 0x5C, 0x81, 0x80, 0x00, 0x60, 0x20, 0x60,
-    0x00, 0x20, 0x00, 0x30, 0x00, 0x11, 0x10, 0x30, 0x00, 0x03, 0x10, 0x58, 0x00, 0x00, 0x09, 0x68,
-    0x00, 0x10, 0x31, 0x7C, 0x00, 0x08, 0x60, 0x68, 0x00, 0x07, 0xF0, 0x1D, 0x06, 0x02, 0x88, 0x0C,
-    0x00, 0x00, 0x04, 0x14, 0x06, 0x20, 0x00, 0x2C, 0x00, 0x00, 0x40, 0xD0, 0x00, 0x20, 0x01, 0x6B,
-    0x00, 0x11, 0xC1, 0xB1, 0x00, 0x0B, 0xE3, 0x50, 0x00, 0x05, 0xFF, 0xE0, 0x00, 0x02, 0xAE, 0x86,
-    0x00, 0x01, 0x54, 0x06, 0x00, 0x00, 0x00, 0x80, 0x00, 0x00, 0x10, 0xC0, 0x00, 0x00, 0x00, 0x00,
-    0x1F, 0xFF, 0xFF, 0xFF, 0x07, 0xFF, 0xFF, 0xFF, 0x81, 0xFF, 0xFF, 0xFF, 0x81, 0xFF, 0xFF, 0xFF,
-    0xC0, 0x7F, 0xF5, 0xFF, 0xC0, 0x3F, 0xF5, 0xFF, 0xE0, 0x1F, 0xF5, 0xFF, 0xF0, 0x1F, 0xF5, 0xFF,
-    0xF8, 0x07, 0xFF, 0xFF, 0xFC, 0x03, 0xE0, 0x7F, 0xFE, 0x00, 0x30, 0x1F, 0xFF, 0x01, 0x0E, 0x0F,
-    0xFF, 0x83, 0x8F, 0x87, 0xFF, 0xC8, 0xC7, 0x87, 0xFF, 0xE8, 0xC7, 0x83, 0xFF, 0xCC, 0x46, 0x03,
-    0xFF, 0xCF, 0x44, 0x03, 0xFF, 0xE7, 0x84, 0x83, 0xFF, 0xE0, 0x07, 0x80, 0xF8, 0x50, 0x01, 0xC0,
-    0xFF, 0x9C, 0x21, 0xC3, 0xF8, 0x1F, 0xA1, 0xC3, 0xFF, 0x8E, 0x30, 0x03, 0xFF, 0x8F, 0x3C, 0x00,
-    0xFF, 0xC4, 0x3C, 0x00, 0xFF, 0xC0, 0x18, 0x04, 0xFF, 0xE0, 0x00, 0x0F, 0xFF, 0xF0, 0x00, 0x01,
-    0xFF, 0xF8, 0x00, 0x21, 0xFF, 0xFE, 0x00, 0x61, 0xFF, 0xFF, 0xCE, 0x31, 0xFF, 0xFF, 0xCE, 0x7F
-};
 
-static void slc_cursor(int px, int py)
-{
-    const u8 *mask = MUS_CURSOR + 4 * 128;
-    int r, b, k, p;
-    for (r = 0; r < 32; r++)
-        for (b = 0; b < 4; b++)
-            for (k = 0; k < 8; k++) {
-                int c = 0;
-                if ((mask[r * 4 + b] >> (7 - k)) & 1) continue;
-                for (p = 0; p < 4; p++) c |= ((MUS_CURSOR[p * 128 + r * 4 + b] >> (7 - k)) & 1) << p;
-                gfx_box(px + b * 8 + k, py + r, px + b * 8 + k, py + r, c);
-            }
-}
 
 /* The selection window: the gold frame over the dark checker (WID_FLAME_GOLD), text in colour 15; the chosen word is inverted (BOXNOT, see below).
  * `back` is the saved screen under the window and the cursor strip right of it; it is put back first on every redraw. */
@@ -1474,70 +1468,137 @@ static void slc_draw(char items[][SLC_ITEM], int n, int sel, int x, int y, int w
      * edge (WORD_LENGTH = window columns - 2), and WORD_HIGHT-1 rows high (SELECT_ON: DX - 2 inclusive). */
     if (sel >= 0 && sel < n)
         gfx_box_xor(x + 8, y + 16 + sel * SLC_PITCH, x + w - 9, y + 16 + sel * SLC_PITCH + SLC_PITCH - 2, 15);
-    slc_cursor(x + w - 20, y + SLC_ROW0 + 4 + sel * SLC_PITCH);
+    /* the pointer sprite is pointer.c's: one cursor, moved by the mouse, the stick and the arrows (the old fixed copy on the row is gone) */
 }
 
 /* Settings window, reached from the title menu (the script knows nothing about it). Rows: the music the game plays
  * (on the PSP it toggles between the P.M.D. FM synth and General MIDI through sceSasCore; on other targets only the
  * FM synth exists, so the row just says so), logging on/off (pm2_log.txt and the perf lines), Back. Every change is
  * saved to PM2PORT.CFG (settings.h). */
-#define SET_ROWS 4
+enum { SR_MUSIC, SR_UNITS, SR_FILTER, SR_SOFTEN, SR_LOG, SR_BACK };
+#ifdef PSP
+#define FILTER_MODES FLT_COUNT              /* nearest, bilinear, box 2x2, blend, Catmull-Rom */
+#else
+#define FILTER_MODES 2                      /* nearest (whole-number scale) or bilinear */
+#endif
+/* The rows of the window. The Softness row exists on the PSP only while the filter that uses it (blend) is selected. */
+static int set_has_soften(void) {
+#ifdef PSP
+    return g_set.filter == FLT_BLEND;
+#else
+    return 0;
+#endif
+}
+static int set_rows(void) { return 5 + set_has_soften(); }
+static int set_kind(int i)
+{
+    static const int K[] = { SR_MUSIC, SR_UNITS, SR_FILTER, SR_SOFTEN, SR_LOG, SR_BACK };
+    if (i < 3) return K[i];
+    if (set_has_soften()) return K[i];
+    return K[i + 1];
+}
+#ifdef PSP
+#define SET_MAXROWS 6
+#else
+#define SET_MAXROWS 5
+#endif
 static const char *set_music_text(void)
 {
     return music_mode() == MUSIC_SAS ? "Music: General MIDI (PSP SAS)" : "Music: P.M.D. FM synth";
 }
 
+static const char *set_row_text(int kind)
+{
+    switch (kind) {
+    case SR_MUSIC:  return set_music_text();
+    case SR_UNITS:  return g_set.imperial ? "Units: Imperial (ft, lb)" : "Units: Metric (cm, kg)";
+    case SR_FILTER:
+        switch (g_set.filter) {
+        case FLT_NEAREST: return "Filtering: Nearest";
+        case FLT_BOX:     return "Filtering: Box 2x2 average";
+        case FLT_BLEND:   return "Filtering: Blend sharp+box";
+        case FLT_CATMULL: return "Filtering: Catmull-Rom";
+        default:          return "Filtering: Bilinear";
+        }
+    case SR_SOFTEN: { static char b[32]; snprintf(b, sizeof(b), "Softness: %d%%", g_set.soften); return b; }
+    case SR_LOG:    return log_enabled() ? "Logging: On" : "Logging: Off";
+    default:        return "Back";
+    }
+}
+
+static const Pat *g_setback;               /* screen under the window, put back first on every redraw (as slc_draw) */
 static void settings_draw(int sel, int x, int y, int w, int h)
 {
     int i;
-    const char *rows[SET_ROWS];
-    rows[0] = set_music_text();
-    rows[1] = g_set.imperial ? "Units: Imperial (ft, lb)" : "Units: Metric (cm, kg)";
-    rows[2] = log_enabled() ? "Logging: On" : "Logging: Off";
-    rows[3] = "Back";
-    gfx_box(x, y, x + w - 1, y + h - 1, WIN_EDGE);
-    gfx_box(x + 2, y + 2, x + w - 3, y + h - 3, WIN_BG);
-    gfx_text(x + 12, y + 8, "Settings", WIN_TEXT, 0);
-    for (i = 0; i < SET_ROWS; i++) {
-        int ty = y + 34 + i * 20;
-        if (i == sel) gfx_box(x + 4, ty - 2, x + w - 5, ty + 17, WIN_EDGE);
-        gfx_text(x + 12, ty, rows[i], i == sel ? WIN_BG : WIN_TEXT, 0);
-    }
+    h = (set_rows() + 1) * SLC_PITCH + 30;     /* the window is as tall as its rows; the saved screen area covers the largest */
+    if (g_setback) gfx_put(g_setback, x, y, 0);
+    wingrp_frame_gold(x / 8, y, w / 8, h);     /* the same gold frame, checker ground and text as the SLCT windows */
+    wingrp_text_or_col(x + 10, y + SLC_ROW0, "Settings", 15);
+    for (i = 0; i < set_rows(); i++)
+        wingrp_text_or_col(x + 10, y + SLC_ROW0 + (i + 1) * SLC_PITCH, set_row_text(set_kind(i)), 15);
+    if (sel >= 0 && sel < set_rows())           /* WINDOW_SELECT_ON, as slc_draw */
+        gfx_box_xor(x + 8, y + 16 + (sel + 1) * SLC_PITCH, x + w - 9, y + 16 + (sel + 1) * SLC_PITCH + SLC_PITCH - 2, 15);
 }
 
 static void settings_menu(void)
 {
     const char *longest = "Music: General MIDI (PSP SAS)";
-    int w = gfx_text_w(longest) + 32, h = 34 + SET_ROWS * 20 + 8;
-    int x = (GFX_W - w) / 2, y = 110, sel = 0, done = 0;
+    int w = ((gfx_text_w(longest) + 10 + 12 + 7) / 8) * 8, h = (SET_MAXROWS + 1) * SLC_PITCH + 30;
+    int x = ((GFX_W - w) / 2) & ~7, y = 110, sel = 0, done = 0, g_ssnap = -1;
     Pat back;
     memset(&back, 0, sizeof(back));
     gfx_get(&back, x, y, w, h);
+    g_setback = &back;
     settings_draw(sel, x, y, w, h);
+    pointer_show(1);
+    (void)pointer_moved(NULL, NULL);
     while (!done) {
         u32 e;
+        int kind, flip, hx, hy, i;
+        if (sel != g_ssnap) { g_ssnap = sel; pointer_set(x + w - 20, y + 16 + (sel + 1) * SLC_PITCH + 4); }
         plat_frame();
         e = plat_pressed();
-        if (e & PM2_BTN_UP)   { sel = (sel + SET_ROWS - 1) % SET_ROWS; settings_draw(sel, x, y, w, h); }
-        if (e & PM2_BTN_DOWN) { sel = (sel + 1) % SET_ROWS;            settings_draw(sel, x, y, w, h); }
-        if (sel == 0 && (e & (PM2_BTN_LEFT | PM2_BTN_RIGHT | PM2_BTN_CIRCLE)) && music_sas_available()) {
+        if (pointer_moved(&hx, &hy)) {
+            for (i = 0; i < set_rows(); i++)
+                if (hx >= x + 8 && hx <= x + w - 9 && hy >= y + 16 + (i + 1) * SLC_PITCH && hy < y + 16 + (i + 2) * SLC_PITCH - 1 && i != sel) {
+                    sel = i; g_ssnap = i; settings_draw(sel, x, y, w, h);
+                }
+        }
+        if (e & PM2_BTN_UP)   { sel = (sel + set_rows() - 1) % set_rows(); settings_draw(sel, x, y, w, h); }
+        if (e & PM2_BTN_DOWN) { sel = (sel + 1) % set_rows();            settings_draw(sel, x, y, w, h); }
+        kind = set_kind(sel);
+        flip = (e & (PM2_BTN_LEFT | PM2_BTN_RIGHT | PM2_BTN_CIRCLE)) != 0;
+        if (kind == SR_MUSIC && flip && music_sas_available()) {
             music_set_mode(music_mode() == MUSIC_SAS ? MUSIC_FM : MUSIC_SAS);
             settings_draw(sel, x, y, w, h);
-        } else if (sel == 1 && (e & (PM2_BTN_LEFT | PM2_BTN_RIGHT | PM2_BTN_CIRCLE))) {
+        } else if (kind == SR_UNITS && flip) {
             g_set.imperial = !g_set.imperial;
             settings_save();
             settings_draw(sel, x, y, w, h);
-        } else if (sel == 2 && (e & (PM2_BTN_LEFT | PM2_BTN_RIGHT | PM2_BTN_CIRCLE))) {
+        } else if (kind == SR_FILTER && flip) {            /* LEFT = previous mode, RIGHT / CIRCLE = next */
+            g_set.filter = (g_set.filter + ((e & PM2_BTN_LEFT) ? FILTER_MODES - 1 : 1)) % FILTER_MODES;
+            plat_set_filter(g_set.filter, g_set.soften);
+            settings_save();
+            settings_draw(sel, x, y, w, h);
+        } else if (kind == SR_SOFTEN && flip) {            /* LEFT = -5, RIGHT / CIRCLE = +5, wraps (only the blend filter uses it) */
+            g_set.soften += (e & PM2_BTN_LEFT) ? -5 : 5;
+            if (g_set.soften < 0) g_set.soften = 100;
+            if (g_set.soften > 100) g_set.soften = 0;
+            plat_set_filter(g_set.filter, g_set.soften);
+            settings_save();
+            settings_draw(sel, x, y, w, h);
+        } else if (kind == SR_LOG && flip) {
             log_set_enabled(!log_enabled());
             g_set.log = log_enabled();
             settings_save();
             settings_draw(sel, x, y, w, h);
-        } else if (sel == 3 && (e & PM2_BTN_CIRCLE)) {
+        } else if (kind == SR_BACK && (e & PM2_BTN_CIRCLE)) {
             done = 1;
         }
         if (e & PM2_BTN_CROSS) done = 1;
         if (e & PM2_BTN_START) g_skip = 1;
     }
+    g_setback = NULL;
     gfx_put(&back, x, y, 0);
     pat_free(&back);
 }
@@ -1568,6 +1629,7 @@ static void slc_run(int allow_cancel)
     const char *s = bb_str((u16)R_SI);
     int n = 0, i, k, w, h, x, y, sel = 0, maxw = 0, result = -2;
     Pat back;
+    int g_snap = -1;
     const Sym *is = symtab_find("ISLCT");
     loadscr_release();
 
@@ -1602,11 +1664,19 @@ static void slc_run(int allow_cancel)
     memset(&back, 0, sizeof(back));
     gfx_get(&back, x, y, w + SLC_CUR_W + 4, h);
     slc_draw(items, n, sel, x, y, w, h, &back);
+    pointer_show(1);                          /* MSCSRT: every selection window runs with the mouse cursor */
+    (void)pointer_moved(NULL, NULL);
 
     while (result == -2) {
         u32 e;
+        int hx, hy;
+        if (sel != g_snap) { g_snap = sel; pointer_set(x + w - 20, y + SLC_ROW0 + 4 + sel * SLC_PITCH); }   /* the cursor follows the pad's choice */
         plat_frame();
         e = plat_pressed();
+        if (pointer_moved(&hx, &hy) && hx >= x + 8 && hx <= x + w - 9) {     /* the row under the pointer is selected */
+            int r = (hy - (y + 16)) / SLC_PITCH;
+            if (hy >= y + 16 && r >= 0 && r < n && r != sel) { sel = r; g_snap = r; slc_draw(items, n, sel, x, y, w, h, &back); }
+        }
         if (e & PM2_BTN_UP)   { sel = (sel + n - 1) % n; slc_draw(items, n, sel, x, y, w, h, &back); }
         if (e & PM2_BTN_DOWN) { sel = (sel + 1) % n;     slc_draw(items, n, sel, x, y, w, h, &back); }
         if (e & PM2_BTN_CIRCLE) {
@@ -1616,6 +1686,7 @@ static void slc_run(int allow_cancel)
         if ((e & PM2_BTN_CROSS) && allow_cancel) result = -1;
         if (e & PM2_BTN_START) g_skip = 1;
     }
+    pointer_show(0);                          /* MSCSTP */
     gfx_put(&back, x, y, 0);
     pat_free(&back);
     if (is && is->is_data) g_var[is->addr] = (s16)result;
@@ -1628,12 +1699,10 @@ static void p_SLCT(void)  { slc_run(1); }
  * script lines (bb_run), so the press is not lost to the code that consumes plat_pressed(). The menu itself opens only between
  * two script lines, never inside a primitive. Choosing TEST or TEST02 LOADs that script (the running one is abandoned, as
  * the scripts' own LOAD does; TEST returns to MAINLOOP); cancelling goes back to where the script was, with ISLCT / DX kept. */
-static int g_dbg_prev, g_dbg_req, g_dbg_busy;
+static int g_dbg_req, g_dbg_busy;
 static void prims_debug_poll(void)
 {
-    int b = (plat_buttons() & PM2_BTN_SELECT) != 0;
-    if (b && !g_dbg_prev) g_dbg_req = 1;
-    g_dbg_prev = b;
+    if (plat_debug_pressed()) g_dbg_req = 1;        /* latched by the platform where the pad / keyboard is read */
 }
 
 void prims_debug_hook(void)
@@ -1716,6 +1785,7 @@ static const PrimEntry TABLE[] = {
 void prims_init(void)
 {
     memset(g_vv, 0, sizeof(g_vv));
+    plat_set_frame_hook(prims_debug_hook);      /* the debug menu opens from every frame wait, not only between script lines */
     win_init();
     g_skip = g_ok = 0;
     g_t1 = 0;

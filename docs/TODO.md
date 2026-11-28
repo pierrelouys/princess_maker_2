@@ -10,6 +10,8 @@ Format: `- [ ] **Title** (area; targets) - what is wrong / what to do. Reference
 
 ## Open
 
+- **Mouse cursor, remaining places** (written, not tested): the walking direction window (`WIDDIRSL`, `musya.c`) should show the cursor and take the direction from the pointer; a click on empty space still chooses the highlighted item in every window; check the cursor on the PSP (GE path: `pointer_pre_present` before `gfxge_present_commands`, restore after the swap); other windows that call `MSCSRT` in the source (`WIDSLCT`, `WIDMULT`, `WIDAGE`, `WIDBLOOD` all covered or via `SLCT`) were not each compared.
+
 - [ ] **SAS sound** (audio; PSP only) - sounds nothing like the original. Needs a careful review of `src/sas.c` against the PSP
   SDK documents and headers (`pspsascore.h`, the sascore sample) and the PHD/PBD bank made by `tools/sf2_to_phd.py`: voice
   setup, pitch, ADSR, volume and fade, loop flags, sample rate, ADPCM encoding, how `mmd.c` drives it. The SAS is poorly

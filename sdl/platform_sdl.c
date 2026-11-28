@@ -2,9 +2,11 @@
  * timing, audio callback. Written to stay free of OS-specific calls so the same file serves Windows 10 first and
  * Android or other SDL platforms later.
  *
- * Keys: arrows = D-pad, Enter / Z / Space = CIRCLE (choose), X / Esc / Backspace = CROSS (cancel),
- *       Tab = START (skip), C = TRIANGLE, V = SQUARE, Q / E = L / R.
- *       F1 = SELECT (debug menu in game). F11 or Alt+Enter = full screen.
+ * Keys (the original's, KOSO2/VPCKEYBO.ASM and VPCKYLC.ASM): arrows or numpad 8 4 6 2 = D-pad; Z / Space / Enter / Del = CIRCLE
+ *       (left button, choose); X / Page Down = CROSS (right button, cancel); numpad + / ; / Esc = START (PLUS / ESC, skip).
+ *       F1 = SELECT (debug menu, this port only). F11 or Alt+Enter = full screen.
+ * Mouse: left button = CIRCLE, right button = CROSS (as the original); the pointer picks keys on the name entry screen.
+ * Name entry: typing letters, Enter = Done, Esc = cancel (plat_text_mode).
  * Game controller: D-pad, B = CIRCLE, A = CROSS, Y = TRIANGLE, X = SQUARE, shoulders, Start, Back = SELECT.
  */
 #include "platform.h"
@@ -13,6 +15,8 @@
 #include "pmd.h"
 #include "music.h"
 #include "log.h"
+#include "pointer.h"
+#include "settings.h"
 
 #include <SDL.h>
 #include <dirent.h>
@@ -26,7 +30,11 @@ static SDL_Texture        *g_tex;
 static SDL_GameController *g_ctl;
 static SDL_AudioDeviceID   g_audio;
 
-static u32 g_kb, g_gp, g_edge;
+static u32 g_kb, g_gp, g_edge, g_ms;
+static int g_dbg_latch;
+static void (*g_frame_hook)(void);
+int plat_debug_pressed(void) { int r = g_dbg_latch; g_dbg_latch = 0; return r; }
+void plat_set_frame_hook(void (*fn)(void)) { g_frame_hook = fn; }
 static Uint64 g_freq, g_base, g_start_us, g_last_frame_us, g_last_present_us;
 static int g_full;
 static u32 g_pix[GFX_W * GFX_H];
@@ -50,26 +58,70 @@ u32 plat_ticks60(void) { return (u32)(((now_us() - g_start_us) * 60u) / 1000000u
 
 /* ------------------------------------------------------------------ input */
 
-static u32 key_btn(SDL_Keycode k)
+static int g_text_mode;
+#define TEXTQ 32
+static char g_textq[TEXTQ];
+static int g_textq_r, g_textq_w;
+static int g_mx = 320, g_my = 200, g_mmoved;
+
+void plat_text_mode(int on) { g_text_mode = on; g_textq_r = g_textq_w = 0; }
+int plat_text_char(void)
 {
+    int c;
+    if (g_textq_r == g_textq_w) return 0;
+    c = (unsigned char)g_textq[g_textq_r];
+    g_textq_r = (g_textq_r + 1) % TEXTQ;
+    return c;
+}
+void plat_mouse_set(int x, int y) { g_mx = x; g_my = y; g_mmoved = 0; }   /* the cursor was put on an item by the pad */
+int plat_mouse(int *x, int *y)
+{
+    int m = g_mmoved;
+    g_mmoved = 0;
+    if (x) *x = g_mx;
+    if (y) *y = g_my;
+    return m;
+}
+
+static u32 key_btn(SDL_Keycode k, int text)
+{
+    if (text) {                 /* typing: letters are text; only the editing keys stay buttons */
+        switch (k) {
+        case SDLK_UP:        return PM2_BTN_UP;
+        case SDLK_DOWN:      return PM2_BTN_DOWN;
+        case SDLK_LEFT:      return PM2_BTN_LEFT;
+        case SDLK_RIGHT:     return PM2_BTN_RIGHT;
+        case SDLK_RETURN:
+        case SDLK_KP_ENTER:  return PM2_BTN_START;
+        case SDLK_ESCAPE:    return PM2_BTN_TRIANGLE;
+        case SDLK_BACKSPACE: return PM2_BTN_CROSS;
+        case SDLK_F1:        return PM2_BTN_SELECT;
+        default:             return 0;
+        }
+    }
+    /* Original keyboard (KOSO2/VPCKEYBO.ASM KEY_LOCATE, VPCKYLC.ASM KEYTEN): the arrows (and the numpad 8 4 6 2, same scan
+     * codes) move the pointer; the LEFT button is Z, Space, Enter (either) or Del; the RIGHT button is X or Page Down.
+     * KEYTEN / PARC(4) skip keys: "+" (numpad) or ";" = PLUS, Esc = ESC (both end a WAIT1XX wait, mapped to START). */
     switch (k) {
-    case SDLK_UP:        return PM2_BTN_UP;
-    case SDLK_DOWN:      return PM2_BTN_DOWN;
-    case SDLK_LEFT:      return PM2_BTN_LEFT;
-    case SDLK_RIGHT:     return PM2_BTN_RIGHT;
+    case SDLK_UP:
+    case SDLK_KP_8:      return PM2_BTN_UP;
+    case SDLK_DOWN:
+    case SDLK_KP_2:      return PM2_BTN_DOWN;
+    case SDLK_LEFT:
+    case SDLK_KP_4:      return PM2_BTN_LEFT;
+    case SDLK_RIGHT:
+    case SDLK_KP_6:      return PM2_BTN_RIGHT;
     case SDLK_RETURN:
     case SDLK_KP_ENTER:
     case SDLK_z:
-    case SDLK_SPACE:     return PM2_BTN_CIRCLE;
+    case SDLK_SPACE:
+    case SDLK_DELETE:    return PM2_BTN_CIRCLE;
     case SDLK_x:
-    case SDLK_ESCAPE:
-    case SDLK_BACKSPACE: return PM2_BTN_CROSS;
-    case SDLK_TAB:       return PM2_BTN_START;
-    case SDLK_F1:        return PM2_BTN_SELECT;     /* debug menu */
-    case SDLK_c:         return PM2_BTN_TRIANGLE;
-    case SDLK_v:         return PM2_BTN_SQUARE;
-    case SDLK_q:         return PM2_BTN_LTRIGGER;
-    case SDLK_e:         return PM2_BTN_RTRIGGER;
+    case SDLK_PAGEDOWN:  return PM2_BTN_CROSS;
+    case SDLK_KP_PLUS:
+    case SDLK_SEMICOLON:
+    case SDLK_ESCAPE:    return PM2_BTN_START;
+    case SDLK_F1:        return PM2_BTN_SELECT;     /* debug menu (this port only) */
     default:             return 0;
     }
 }
@@ -116,7 +168,9 @@ static void present(void)
 {
     int i;
     const u8 *src = &gfx_fb[0][0];
+    pointer_pre_present();                      /* mouse cursor sprite on the screen for this frame only (pointer.c) */
     for (i = 0; i < GFX_W * GFX_H; i++) g_pix[i] = gfx_clut[src[i]];
+    pointer_post_present();
     SDL_UpdateTexture(g_tex, NULL, g_pix, GFX_W * (int)sizeof(u32));
     SDL_SetRenderDrawColor(g_ren, 0, 0, 0, 255);
     SDL_RenderClear(g_ren);
@@ -139,14 +193,34 @@ static void pump(void)
             u32 b;
             if (e.key.repeat) break;
             if (k == SDLK_F11 || (k == SDLK_RETURN && (e.key.keysym.mod & KMOD_ALT))) { toggle_full(); break; }
-            b = key_btn(k);
+            b = key_btn(k, g_text_mode);
             g_kb |= b;
             g_edge |= b;
+            if (b & PM2_BTN_SELECT) g_dbg_latch = 1;
             break;
         }
         case SDL_KEYUP:
-            g_kb &= ~key_btn(e.key.keysym.sym);
+            g_kb &= ~(key_btn(e.key.keysym.sym, 0) | key_btn(e.key.keysym.sym, 1));
             break;
+        case SDL_TEXTINPUT: {
+            const char *t = e.text.text;
+            for (; *t; t++)
+                if ((unsigned char)*t >= 0x21 && (unsigned char)*t < 0x7F && (g_textq_w + 1) % TEXTQ != g_textq_r) {
+                    g_textq[g_textq_w] = *t;
+                    g_textq_w = (g_textq_w + 1) % TEXTQ;
+                }
+            break;
+        }
+        case SDL_MOUSEMOTION:                   /* with SDL_RenderSetLogicalSize the event is already in 640x400 */
+            g_mx = e.motion.x; g_my = e.motion.y; g_mmoved = 1;
+            break;
+        case SDL_MOUSEBUTTONDOWN: case SDL_MOUSEBUTTONUP: {
+            /* original mouse: left button = choose (CIRCLE), right button = cancel (CROSS); nothing else */
+            u32 b = e.button.button == SDL_BUTTON_LEFT ? PM2_BTN_CIRCLE : e.button.button == SDL_BUTTON_RIGHT ? PM2_BTN_CROSS : 0;
+            g_mx = e.button.x; g_my = e.button.y;
+            if (e.type == SDL_MOUSEBUTTONDOWN) { g_ms |= b; g_edge |= b; } else g_ms &= ~b;
+            break;
+        }
         case SDL_CONTROLLERDEVICEADDED:
             open_first_controller();
             break;
@@ -162,6 +236,7 @@ static void pump(void)
             u32 b = pad_btn(e.cbutton.button);
             g_gp |= b;
             g_edge |= b;
+            if (b & PM2_BTN_SELECT) g_dbg_latch = 1;
             break;
         }
         case SDL_CONTROLLERBUTTONUP:
@@ -215,12 +290,14 @@ void plat_init(void)
         fprintf(stderr, "SDL_CreateTexture failed: %s\n", SDL_GetError());
         exit(1);
     }
+    SDL_ShowCursor(SDL_DISABLE);                /* the game draws its own cursor (pointer.c) */
     SDL_RenderSetLogicalSize(g_ren, GFX_W, GFX_H);
     SDL_RenderSetIntegerScale(g_ren, SDL_TRUE);
+    plat_set_filter(g_set.filter, g_set.soften);
     open_first_controller();
 
     g_start_us = now_us();
-    g_kb = g_gp = g_edge = 0;
+    g_kb = g_gp = g_edge = g_ms = 0;
     g_last_frame_us = 0;
     gfx_dirty = 1;
 }
@@ -229,6 +306,7 @@ void plat_frame(void)
 {
     Uint64 t;
     pump();
+    pointer_poll();
     if (gfx_dirty) present();
     t = now_us();
     if (g_last_frame_us && t - g_last_frame_us < FRAME_US) {
@@ -236,6 +314,7 @@ void plat_frame(void)
         if (rem >= 1000) SDL_Delay((Uint32)(rem / 1000));
     }
     g_last_frame_us = now_us();
+    if (g_frame_hook) g_frame_hook();
 }
 
 void plat_flush(void)
@@ -246,8 +325,23 @@ void plat_flush(void)
     }
 }
 
-u32 plat_buttons(void) { return g_kb | g_gp; }
+u32 plat_buttons(void) { return g_kb | g_gp | g_ms; }
 u32 plat_pressed(void) { u32 e = g_edge; g_edge = 0; return e; }
+
+/* Settings: nearest = whole-number scale, no filter (the default, as before the setting existed); anything else = smooth scale to any
+ * size (SDL has the two). The scale quality is read when the texture is created, so the texture is made again. */
+void plat_set_filter(int mode, int soften)
+{
+    int linear = mode != 0;
+    (void)soften;
+    if (!g_ren) return;
+    SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, linear ? "linear" : "nearest");
+    if (g_tex) SDL_DestroyTexture(g_tex);
+    g_tex = SDL_CreateTexture(g_ren, SDL_PIXELFORMAT_ABGR8888, SDL_TEXTUREACCESS_STREAMING, GFX_W, GFX_H);
+    if (!g_tex) plog("plat_set_filter: SDL_CreateTexture failed: %s", SDL_GetError());
+    SDL_RenderSetIntegerScale(g_ren, linear ? SDL_FALSE : SDL_TRUE);
+    gfx_dirty = 1;
+}
 
 void plat_exit(void)
 {

@@ -3,6 +3,10 @@
  *   audio=fm | sas     music backend (music.c)
  *   log=on | off       pm2_log.txt and the perf lines (log.h, perf.h)
  *   units=metric | imperial   body measures: cm and kg (default), or feet / inches and pounds as in the DOS build
+ *   filter=nearest | linear | box | blend | catmull   filtering of the final scale to the screen. SDL: nearest (integer scale, the
+ *                     default) or linear (smooth, any scale); box, blend and catmull count as linear there. PSP: all five
+ *                     (default linear): box = 2 x 2 average, blend = sharp + box, catmull = Catmull-Rom low-pass (gfx_ge.c)
+ *   soften=0..100     PSP, filter=blend: weight of the box layer (default 35)
  */
 #ifndef PM2_SETTINGS_H
 #define PM2_SETTINGS_H
@@ -12,7 +16,11 @@ typedef struct {
     int audio;      /* MUSIC_FM = 0, MUSIC_SAS = 1 (music.h) */
     int log;        /* 1 = logging on */
     int imperial;   /* 1 = imperial units (inches, pounds) */
+    int filter;     /* FLT_* : 0 nearest, 1 bilinear, 2 box, 3 blend, 4 Catmull-Rom (SDL: 0 or 1) */
+    int soften;     /* 0..100, filter blend */
 } Settings;
+
+enum { FLT_NEAREST, FLT_LINEAR, FLT_BOX, FLT_BLEND, FLT_CATMULL, FLT_COUNT };
 
 extern Settings g_set;
 

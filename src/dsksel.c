@@ -29,6 +29,7 @@
 #include "loadscr.h"
 #include "log.h"
 #include "platform.h"
+#include "pointer.h"
 #include "pt1.h"
 #include "wingrp.h"
 
@@ -48,7 +49,9 @@ enum {
     SLOTS = 10, SIDE_MAX = 6, NAME_LEN = 40, MESSAGE_LEN = 40, CUT_NAME_LEN = 20,
     HED_BANG_LEN = 6, HED_DATE_LEN = 20, HED_NAME_LEN = 20,
     COL_CUR_H = 14, COL_CUR = 3, COL_CUR_B = 4,
-    CHR_COLOR = 1,
+    CHR_COLOR = 15,                                                 /* CHR_COLOR DW 1 on the PC-98; the English DOS build draws these characters in
+                                                                     * colour 15 (checked on a DOS screenshot: bright text on the 0 / 4 checker; 1 or
+                                                                     * 1 OR 4 gave the pink dithered text) */
     OFF = -1
 };
 
@@ -298,16 +301,31 @@ void dsksel_print(int num, const char *msg)
 
 int dsksel_select(void)
 {
-    int result = -2;
+    int result = -2, snapped = -1;
     if (g_cur < 1) g_cur = 1;
     if (g_cur > SLOTS + g_side) g_cur = SLOTS + g_side;
     cursor_put(g_cur);
+    pointer_show(1);                                               /* MSCSRT: the data select window runs with the mouse cursor */
+    (void)pointer_moved(NULL, NULL);
     while (result == -2) {
         u32 e;
-        int n;
+        int n, hx, hy;
+        if (g_cur != snapped) {                                    /* the cursor follows the pad's choice */
+            int cx, cy, dx, yl, bx, bwc, bh;
+            snapped = g_cur;
+            cursor_geom(g_cur, &cx, &cy, &dx, &yl, &bx, &bwc, &bh);
+            pointer_set(cx + 24, cy + 6);
+        }
         plat_frame();
         e = plat_pressed();
         n = dsksel_move(g_cur, (int)e, g_side, g_last_slot);
+        if (pointer_moved(&hx, &hy)) {                             /* the row under the pointer takes the cursor */
+            int k, cx, cy, dx, yl, bx, bwc, bh;
+            for (k = 1; k <= SLOTS + g_side; k++) {
+                cursor_geom(k, &cx, &cy, &dx, &yl, &bx, &bwc, &bh);
+                if (hx >= cx && hx <= cx + dx && hy >= cy && hy <= cy + yl + 4) { n = k; snapped = k; break; }
+            }
+        }
         if (n != g_cur) {
             g_cur = n;
             if (g_cur <= SLOTS) g_last_slot = g_cur;
@@ -316,5 +334,6 @@ int dsksel_select(void)
         if (e & PM2_BTN_CIRCLE) result = g_cur;                        /* the cursor stays on the chosen item */
         else if (e & PM2_BTN_CROSS) { cursor_put(OFF); result = -1; } /* right button: DAT_FILE_NUM = -1, cursor erased */
     }
+    pointer_show(0);                                               /* MSCSTP */
     return result;
 }

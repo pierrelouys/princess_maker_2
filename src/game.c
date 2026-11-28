@@ -364,6 +364,17 @@ static void p_PALET_SETONLY(void)
     else bb_note_unimplemented("PALET_SETONLY:table");   /* tables 2.. are not used by any script */
 }
 
+/* palette record `rec` of the palette bank as 16 RGB entries (name entry: records 14 father, 15 daughter); 0 = ok */
+int game_palette_rec(int rec, u8 out[16][3])
+{
+    const PalRec *pr;
+    palbank_load();
+    pr = bank_rec_pal(&g_palbank, rec);
+    if (!pr) return -1;
+    gfx_hsb_palette(pr->hsb, out);
+    return 0;
+}
+
 /* ------------------------------------------------------------------ disk (BBCTOOL2.ASM) */
 
 /* There is no floppy disk to change. FFDISK(4): AX 1 = no floppy; (5): drive number; (1,2,3): save / load / check of the

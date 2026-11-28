@@ -56,6 +56,7 @@ int main(int argc, char **argv)
     plog("main: start");
     log_stage("plat_init");
     plat_init();
+    plat_set_filter(g_set.filter, g_set.soften);   /* Settings: filtering of the final scale */
     plog("main: plat_init returned");
     log_stage("gfx_init");
     gfx_init();
@@ -96,15 +97,21 @@ int main(int argc, char **argv)
     plog("main: prims_init done, unbound=%d", symtab_unbound());
     /* PARAINIT shows the three title pictures itself, sets up the starting date and the daughter, and
      * continues with OPENING and then MAINEVNT. */
-    set_start_values();
-    log_stage("bb_load");
-    rc = bb_load("PARAINIT");
-    plog("main: bb_load(PARAINIT) rc=%d", rc);
-    if (rc == 0) {
-        log_stage("bb_run");
-        bb_run();
-        plog("main: bb_run returned, reason='%s' unimpl_count=%d last_unimpl='%s'",
-             bb_stop_reason(), bb_unimplemented_count(), bb_last_unimplemented());
+    for (;;) {
+        set_start_values();
+        log_stage("bb_load");
+        rc = bb_load("PARAINIT");
+        plog("main: bb_load(PARAINIT) rc=%d", rc);
+        if (rc == 0) {
+            log_stage("bb_run");
+            bb_run();
+            plog("main: bb_run returned, reason='%s' unimpl_count=%d last_unimpl='%s'",
+                 bb_stop_reason(), bb_unimplemented_count(), bb_last_unimplemented());
+        }
+        /* The scripts leave the game with END after "Return to DOS? Yes" (PARAINIT "Quit", SCNSYUGO "Part for a time"); the original
+         * returns to DOS there. This port has no DOS to return to: it goes back to the main menu, i.e. runs PARAINIT again. */
+        if (rc != 0 || strcmp(bb_stop_reason(), "END") != 0) break;
+        plog("main: END, back to the main menu");
     }
 
     /* The run ends at the first script that is not wired up yet (see WIRED in prims.c). */

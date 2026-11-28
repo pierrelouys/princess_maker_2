@@ -35,6 +35,7 @@
 #include "gfx.h"
 #include "log.h"
 #include "platform.h"
+#include "pointer.h"
 #include "pt1.h"
 #include "symtab.h"
 #include "wingrp.h"
@@ -402,16 +403,29 @@ static void change_page(int delta, int *cur)
 }
 
 /* the main loop; returns the ISITM value */
-static int win_select(int *chosen_slot)
+static int win_select_in(int *chosen_slot)
 {
-    int cur = g_nslot > 0 ? 0 : -1, nx;
+    int cur = g_nslot > 0 ? 0 : -1, nx, snapped = -1;
     *chosen_slot = -1;
     if (cur < 0) return -1;
     draw_slot(cur, 1);
     for (;;) {
         u32 e;
+        int hx, hy;
+        if (cur >= 0 && cur != snapped) {                        /* the cursor follows the pad's choice: middle of the box */
+            snapped = cur;
+            pointer_set(g_slot[cur].x * 8 + g_slot[cur].w * 4, g_slot[cur].y + g_slot[cur].h / 2);
+        }
         plat_frame();
         e = plat_pressed();
+        if (pointer_moved(&hx, &hy)) {                           /* the box under the pointer takes the highlight */
+            int k;
+            for (k = 0; k < g_nslot; k++)
+                if (hx >= g_slot[k].x * 8 && hx < (g_slot[k].x + g_slot[k].w) * 8 && hy >= g_slot[k].y && hy < g_slot[k].y + g_slot[k].h) {
+                    if (k != cur) { draw_slot(cur, 0); cur = k; snapped = k; draw_slot(cur, 1); }
+                    break;
+                }
+        }
         if (e & PM2_BTN_LTRIGGER) { change_page(-1, &cur); if (cur < 0) return -1; continue; }
         if (e & PM2_BTN_RTRIGGER) { change_page(+1, &cur); if (cur < 0) return -1; continue; }
         nx = -1;
@@ -432,6 +446,16 @@ static int win_select(int *chosen_slot)
             }
         }
     }
+}
+
+static int win_select(int *chosen_slot)
+{
+    int r;
+    pointer_show(1);                                             /* MSCSRT: the item window runs with the mouse cursor */
+    (void)pointer_moved(NULL, NULL);
+    r = win_select_in(chosen_slot);
+    pointer_show(0);                                             /* MSCSTP */
+    return r;
 }
 
 /* ------------------------------------------------------------------ primitives */

@@ -262,3 +262,16 @@ The block is written back and invalidated before the transfer (as before); `gen`
 Cost: two syncs per window open and per window close. Surface swaps (`ensure`) and `gfxb_copy` still use in-list transfers with TEXSYNC; if scrolling or
 PIC transitions show the same kind of loss, give them the same barrier. Not verified: everything (not compiled or run); the root cause (draw / transfer
 ordering vs. pixel cache flush) is inferred from the test result, not proven.
+
+## Final-scale filters (2026-11-28, not compiled)
+
+`gfxge_present_commands` now has five modes (`gfxge_set_filter(mode, soften)`, Settings): nearest, bilinear (one pass, as before), `box`
+(surface at exactly 1/2 into a 320 x 200 RGBA8888 buffer, then stretched bilinear: the 2 x 2 average removes the dither), `blend`
+(bilinear picture with the box buffer over it, blend factors GU_FIX, weight soften / 100), `catmull` (separable Catmull-Rom stretched by
+1 / 0.675: pass H surface -> 432 x 400 RGB565, pass V -> screen at 432 x 270, (24, 1); taps = bilinear sprites, weight = vertex alpha,
+groups A overwrite / N reverse subtract / B add). Buffers sit in the memory of slot 2 (0x182000, 0x7D000 bytes): a surface resident there
+is copied to its RAM backing in the list before the passes and back right after `sceGuSwapBuffers` (`trim_slot2` / `restore_slot2`);
+free slot = no copy. Catmull-Rom: texture half 0 = surface x 0..511, half 1 = x 128..639 (the texture is at most 512 wide), a tap uses the
+half that contains it; draw order A0 A1 N0 N1 B0 B1 per pass. Expect on the PSP: the picture in each mode; a wrong order or clamp shows as
+dark / bright dither edges (Catmull-Rom), a half pixel shift as blur in `box`. Cost: one more full-surface pass (box, blend), about
+5 taps per pixel over 432 x 400 + 432 x 270 (Catmull-Rom).

@@ -3,13 +3,27 @@
 
 #define CFG_NAME "PM2PORT.CFG"
 
-Settings g_set = { 0, 1, 0 };
+#ifdef PSP
+#define FILTER_DEFAULT FLT_LINEAR
+#else
+#define FILTER_DEFAULT FLT_NEAREST      /* what the SDL build did before the setting existed: whole-number scale, no filter */
+#endif
+static const char *const FLT_NAME[FLT_COUNT] = { "nearest", "linear", "box", "blend", "catmull" };
+
+Settings g_set = { 0, 1, 0, FILTER_DEFAULT, 35 };
 
 static void apply(const char *key, const char *val)
 {
     if (!strcmp(key, "audio")) g_set.audio = !strcmp(val, "sas") ? 1 : 0;
     else if (!strcmp(key, "log")) g_set.log = (!strcmp(val, "off") || !strcmp(val, "0")) ? 0 : 1;
     else if (!strcmp(key, "units")) g_set.imperial = !strcmp(val, "imperial") ? 1 : 0;
+    else if (!strcmp(key, "filter")) {
+        int i;
+        for (i = 0; i < FLT_COUNT; i++) if (!strcmp(val, FLT_NAME[i])) g_set.filter = i;
+    } else if (!strcmp(key, "soften")) {
+        int v = atoi(val);
+        g_set.soften = v < 0 ? 0 : (v > 100 ? 100 : v);
+    }
 }
 
 void settings_load(void)
@@ -19,6 +33,8 @@ void settings_load(void)
     g_set.audio = 0;
     g_set.log = 1;
     g_set.imperial = 0;
+    g_set.filter = FILTER_DEFAULT;
+    g_set.soften = 35;
     f = fopen(CFG_NAME, "rb");
     if (!f) return;
     while (fgets(line, sizeof(line), f)) {
@@ -37,7 +53,7 @@ void settings_save(void)
 {
     FILE *f = fopen(CFG_NAME, "wb");
     if (!f) return;
-    fprintf(f, "audio=%s\r\nlog=%s\r\nunits=%s\r\n", g_set.audio ? "sas" : "fm", g_set.log ? "on" : "off",
-            g_set.imperial ? "imperial" : "metric");
+    fprintf(f, "audio=%s\r\nlog=%s\r\nunits=%s\r\nfilter=%s\r\nsoften=%d\r\n", g_set.audio ? "sas" : "fm", g_set.log ? "on" : "off",
+            g_set.imperial ? "imperial" : "metric", FLT_NAME[g_set.filter >= 0 && g_set.filter < FLT_COUNT ? g_set.filter : FILTER_DEFAULT], g_set.soften);
     fclose(f);
 }

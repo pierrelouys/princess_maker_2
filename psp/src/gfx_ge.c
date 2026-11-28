@@ -41,7 +41,6 @@
 #define GE_FINAL_X       22               /* 435 x 272 centred in 480 x 272 */
 #define GE_FINAL_W       435
 #define GE_FINAL_H       272
-#define GE_FINAL_FILTER  GU_LINEAR        /* the only knob of the final scale: GU_NEAREST or GU_LINEAR */
 
 static unsigned int __attribute__((aligned(16))) g_list[GE_LIST_WORDS];
 static int   g_open;                      /* a GU_DIRECT list is being written */
@@ -439,41 +438,363 @@ void gfxb_put(int surf, const Pat *p, int x, int y, int masked, const int *clip)
 
 /* ---- the final pass and the swap (called by platform_psp.c present()) ------------------------------------------- */
 
-static int final_x(int sx) { return GE_FINAL_X + (sx * GE_FINAL_W + GE_SURF_W / 2) / GE_SURF_W; }
+/* Filters of the final scale (Settings, gfxge_set_filter). Nearest and bilinear are one pass of the surface to the screen. The three
+ * others come from the old experiment builds, ported to this renderer; the GE does every step (the CPU only builds the tap lists of
+ * the Catmull-Rom filter once):
+ *   BOX      pass 1: the surface (CLUT16) at exactly 1/2 into a 320 x 200 RGBA8888 buffer; the bilinear tap of an exact 2:1 scale
+ *            lands on a texel corner, so it is a 2 x 2 average and the dither collapses to its tone. Pass 2: that buffer stretched
+ *            (bilinear) to 435 x 272.
+ *   BLEND    the sharp bilinear picture, then the BOX buffer over it with weight soften / 100 (blend factors GU_FIX): 0 = sharp
+ *            (shimmers), 100 = BOX. A hand made two level "trilinear" (real GU mipmaps: no, T16 / CLUT levels cannot be averaged).
+ *   CATMULL  separable Catmull-Rom stretched by 1 / 0.675 (a real low-pass, about 6 texels wide: it removes the 1 pixel dither
+ *            checker; the negative lobes keep edges and text sharp). Pass H: surface -> 432 x 400 RGB565 buffer; pass V: that
+ *            buffer -> the screen (432 x 270 at 24, 1). Every output pixel = a few bilinear taps (two texels each), weight = vertex
+ *            alpha, accumulated by blending: group A (heaviest positive tap, dest factor 0, so no clear), group N (negative lobes,
+ *            reverse subtract), group B (other positive taps, add). The order keeps the running value in 0..255.
+ * The intermediate buffers live in the memory of slot 2 (VRAM has no other room): a surface resident there goes to its RAM backing
+ * before the passes and comes back right after the swap (trim_slot2 / restore_slot2); nothing is copied when the slot is empty.
+ * Deviation from the old Catmull build: its intermediate and screen were RGBA8888; here the display buffer is RGB565 and the 432 x 400
+ * buffer is RGB565 too (RGBA8888 would not fit), so each accumulation step rounds to 5 / 6 bits. */
+enum { FLT_NEAREST, FLT_LINEAR, FLT_BOX, FLT_BLEND, FLT_CATMULL };
+static int g_flt = FLT_LINEAR, g_soften = 35;
+static int g_slot2_out = -1;                          /* surface that was moved out of slot 2 for the filter buffers */
+#define GE_RTT_OFS     (GE_SCREEN_OFS + 2u * GE_SLOT_BYTES)   /* 0x182000, 0x7D000 bytes */
+#define BOX_W 320
+#define BOX_H 200
+#define BOX_BW 512                                    /* 8888 buffer: 512 x 200 x 4 = 0x64000 */
+#define CR_SRC_W GE_SURF_W
+#define CR_SRC_H GE_SURF_H
+#define CR_DST_W 432                                  /* 27 / 40 of the source on both axes */
+#define CR_DST_H 270
+#define CR_DST_X0 24
+#define CR_DST_Y0 1
+#define CR_BW 448                                     /* 565 buffer stride: 448 x 400 x 2 = 0x57800 */
+#define CR_RATIO 0.675f
+#define CR_KRAD (2.0f / CR_RATIO)
+#define CR_MAXTAP 4
+enum { G_A, G_N, G_B, NGRP };
+typedef struct { float u, v; u32 c; float x, y, z; } VF;           /* GU_TEXTURE_32BITF | GU_COLOR_8888 | GU_VERTEX_32BITF | GU_TRANSFORM_2D */
+#define VT_F (GU_TEXTURE_32BITF | GU_COLOR_8888 | GU_VERTEX_32BITF | GU_TRANSFORM_2D)
+typedef struct { float pos; unsigned a; } Tap;                     /* pos: sample position in texels (bilinear), a: weight * 255 */
+typedef struct { Tap t[NGRP][CR_MAXTAP]; int n[NGRP]; } PixTaps;
+static VF *g_hv[NGRP][2];                                           /* pass H vertices: group, texture half (0: x 0..511, 1: x 128..639) */
+static int g_hn[NGRP][2];
+static VF *g_vv[NGRP];                                              /* pass V vertices */
+static int g_vn[NGRP];
+static int g_taps_ok;
 
-/* Ends the frame list: the surface goes through the CLUT16 pass into the back buffer. Leaves the list finished
- * (sceGuFinish); the caller syncs, waits for vblank and calls gfxge_swap(). */
-void gfxge_present_commands(void)
+void gfxge_set_filter(int mode, int soften)
 {
-    int s;
-    list_open();
-    sceGuDrawBufferList(GU_PSM_5650, g_back, 512);
-    sceGuScissor(0, 0, 480, 272);
-    sceGuDisable(GU_TEXTURE_2D);
-    sceGuDisable(GU_ALPHA_TEST);
-    logic_off();
-    g_mode = 0;
-    sceGuClearColor(0xFF000000);
-    sceGuClear(GU_COLOR_BUFFER_BIT);
+    g_flt = (mode >= FLT_NEAREST && mode <= FLT_CATMULL) ? mode : FLT_LINEAR;
+    g_soften = soften < 0 ? 0 : (soften > 100 ? 100 : soften);
+}
 
-    sceGuTexSync();                                   /* transfers into the screen surface must have landed */
-    sceKernelDcacheWritebackRange(gfx_clut, 16 * sizeof(u32));
+static int final_x(int dx0, int dw, int sx) { return dx0 + (sx * dw + GE_SURF_W / 2) / GE_SURF_W; }
+
+static void src_state(void)                       /* the screen surface as a CLUT16 texture */
+{
     sceGuEnable(GU_TEXTURE_2D);
     sceGuTexMode(GU_PSM_T16, 0, 0, 0);
     sceGuClutMode(GU_PSM_8888, 0, 0x0F, 0);
     sceGuClutLoad(2, gfx_clut);                       /* 16 entries = 2 blocks of 8 */
-    sceGuTexFunc(GU_TFX_REPLACE, GU_TCC_RGBA);
-    sceGuTexFilter(GE_FINAL_FILTER, GE_FINAL_FILTER);
     sceGuTexWrap(GU_CLAMP, GU_CLAMP);
+}
+
+/* The surface in 64 px strips scaled into (dx0, dy0, dw, dh): the ten strips of the old final pass. */
+static void surf_strips(int dx0, int dw, int dy0, int dh)
+{
+    int s;
     for (s = 0; s < GE_SURF_W / GE_STRIP; s++) {
         int x0 = s * GE_STRIP;
         int bx = x0 > 0 ? x0 - 8 : 0;                 /* 16-byte aligned base, 8 texels of left neighbour for the filter */
         VTex *v;
         sceGuTexImage(0, 512, 512, GE_SURF_W, (const void *)(uintptr_t)(GE_VRAM_BASE + GE_SCREEN_OFS + (unsigned)bx * 2u));
         v = (VTex *)sceGuGetMemory((int)(sizeof(VTex) * 2));
-        v[0].u = (u16)(x0 - bx);              v[0].v = 0;           v[0].x = (s16)final_x(x0);              v[0].y = 0;            v[0].z = 0;
-        v[1].u = (u16)(x0 - bx + GE_STRIP);   v[1].v = GE_SURF_H;   v[1].x = (s16)final_x(x0 + GE_STRIP);   v[1].y = GE_FINAL_H;   v[1].z = 0;
+        v[0].u = (u16)(x0 - bx);              v[0].v = 0;           v[0].x = (s16)final_x(dx0, dw, x0);              v[0].y = (s16)dy0;        v[0].z = 0;
+        v[1].u = (u16)(x0 - bx + GE_STRIP);   v[1].v = GE_SURF_H;   v[1].x = (s16)final_x(dx0, dw, x0 + GE_STRIP);   v[1].y = (s16)(dy0 + dh); v[1].z = 0;
         sceGuDrawArray(GU_SPRITES, VT_TEX, 2, 0, v);
+    }
+}
+
+/* A buffer of the filter memory drawn as one sprite: u 0..sw, v 0..sh to (dx0, dy0)..(dx0 + dw, dy0 + dh). */
+static void buf_sprite(int sw, int sh, int dx0, int dy0, int dw, int dh)
+{
+    VF *v = (VF *)sceGuGetMemory((int)(sizeof(VF) * 2));
+    v[0].u = 0.0f;        v[0].v = 0.0f;        v[0].c = 0xFFFFFFFFu; v[0].x = (float)dx0;        v[0].y = (float)dy0;        v[0].z = 0.0f;
+    v[1].u = (float)sw;   v[1].v = (float)sh;   v[1].c = 0xFFFFFFFFu; v[1].x = (float)(dx0 + dw); v[1].y = (float)(dy0 + dh); v[1].z = 0.0f;
+    sceGuDrawArray(GU_SPRITES, VT_F, 2, 0, v);
+}
+
+/* BOX pass 1: the surface at exactly 1/2 into the 320 x 200 RGBA8888 buffer. Leaves the draw buffer on the RTT; the caller points it back. */
+static void box_pass1(void)
+{
+    sceGuDrawBufferList(GU_PSM_8888, (void *)(uintptr_t)GE_RTT_OFS, BOX_BW);
+    sceGuScissor(0, 0, BOX_W, BOX_H);
+    src_state();
+    sceGuTexFunc(GU_TFX_REPLACE, GU_TCC_RGBA);
+    sceGuTexFilter(GU_LINEAR, GU_LINEAR);
+    surf_strips(0, BOX_W, 0, BOX_H);
+}
+
+static void box_tex(void)                         /* the BOX buffer as a texture */
+{
+    sceGuEnable(GU_TEXTURE_2D);                       /* the final pass had switched texturing off: white screen without this */
+    sceGuTexMode(GU_PSM_8888, 0, 0, 0);
+    sceGuTexImage(0, 512, 256, BOX_BW, (const void *)(uintptr_t)(GE_VRAM_BASE + GE_RTT_OFS));
+    sceGuTexFunc(GU_TFX_REPLACE, GU_TCC_RGB);
+    sceGuTexFilter(GU_LINEAR, GU_LINEAR);
+    sceGuTexWrap(GU_CLAMP, GU_CLAMP);
+}
+
+/* ---- Catmull-Rom taps (from the old RWA3KTD build, platform_psp.c) ---- */
+static float cr_k(float x)
+{
+    if (x < 0.0f) x = -x;
+    if (x < 1.0f) return (1.5f * x - 2.5f) * x * x + 1.0f;
+    if (x < 2.0f) return ((-0.5f * x + 2.5f) * x - 4.0f) * x + 2.0f;
+    return 0.0f;
+}
+static int ifloor(float f) { int i = (int)f; return (f < (float)i) ? i - 1 : i; }
+
+/* All taps of output pixel X along an axis of src_n texels. */
+static void pix_taps(PixTaps *out, int X, int src_n)
+{
+    float acc[16];
+    float c = ((float)X + 0.5f) / CR_RATIO;
+    int k0 = ifloor(c - CR_KRAD), k1 = ifloor(c + CR_KRAD) + 1;
+    int lo = k0 < 0 ? 0 : k0, hi = k1 > src_n - 1 ? src_n - 1 : k1;
+    float sum = 0.0f;
+    int k, i;
+    Tap pos[8], neg[8];
+    int np = 0, nn = 0, best = 0;
+
+    for (i = 0; i < 16; i++) acc[i] = 0.0f;
+    for (k = k0; k <= k1; k++) {
+        float w = cr_k(((float)k + 0.5f - c) * CR_RATIO);
+        int idx = k < 0 ? 0 : (k > src_n - 1 ? src_n - 1 : k);
+        acc[idx - lo] += w;
+        sum += w;
+    }
+    for (i = lo; i <= hi; i++) acc[i - lo] /= sum;
+
+    i = lo;                                           /* runs of equal sign -> bilinear taps (two adjacent texels per tap) */
+    while (i <= hi) {
+        float w0 = acc[i - lo];
+        int sgn = w0 > 0.0f ? 1 : (w0 < 0.0f ? -1 : 0);
+        int j = i, p;
+        if (sgn == 0) { i++; continue; }
+        while (j + 1 <= hi) {
+            float wn = acc[j + 1 - lo];
+            if ((wn > 0.0f ? 1 : (wn < 0.0f ? -1 : 0)) != sgn) break;
+            j++;
+        }
+        for (p = i; p <= j; p += 2) {
+            Tap t;
+            float w;
+            if (p + 1 <= j) {
+                float wa = acc[p - lo], wb = acc[p + 1 - lo];
+                w = wa + wb;
+                t.pos = (float)p + 0.5f + wb / w;
+            } else {
+                w = acc[p - lo];
+                t.pos = (float)p + 0.5f;
+            }
+            if (w < 0.0f) w = -w;
+            if (w > 1.0f) w = 1.0f;
+            t.a = (unsigned)(w * 255.0f + 0.5f);
+            if (t.a < 1) t.a = 1;
+            if (sgn > 0) { if (np < 8) pos[np++] = t; } else { if (nn < 8) neg[nn++] = t; }
+        }
+        i = j + 1;
+    }
+
+    for (i = 1; i < np; i++) if (pos[i].a > pos[best].a) best = i;
+    out->n[G_A] = out->n[G_N] = out->n[G_B] = 0;
+    if (np > 0) out->t[G_A][out->n[G_A]++] = pos[best];
+    for (i = 0; i < np; i++)
+        if (i != best && out->n[G_B] < CR_MAXTAP) out->t[G_B][out->n[G_B]++] = pos[i];
+    for (i = 0; i < nn && out->n[G_N] < CR_MAXTAP; i++) out->t[G_N][out->n[G_N]++] = neg[i];
+}
+
+static VF *vf2(VF *v, float u0, float v0, float x0, float y0, float u1, float v1, float x1, float y1, unsigned a)
+{
+    u32 col = ((u32)a << 24) | 0x00FFFFFFu;
+    v[0].u = u0; v[0].v = v0; v[0].c = col; v[0].x = x0; v[0].y = y0; v[0].z = 0.0f;
+    v[1].u = u1; v[1].v = v1; v[1].c = col; v[1].x = x1; v[1].y = y1; v[1].z = 0.0f;
+    return v + 2;
+}
+
+/* Built once, on the first Catmull-Rom frame: the weights never change, only the texture does. Two sweeps: count, then fill. */
+static void build_taps(void)
+{
+    static PixTaps hx[CR_DST_W], vy[CR_DST_H];
+    int X, Y, g, t, h, sweep;
+    int cnt_h[NGRP][2], cnt_v[NGRP];
+    memset(cnt_h, 0, sizeof(cnt_h)); memset(cnt_v, 0, sizeof(cnt_v));
+    for (X = 0; X < CR_DST_W; X++) pix_taps(&hx[X], X, CR_SRC_W);
+    for (Y = 0; Y < CR_DST_H; Y++) pix_taps(&vy[Y], Y, CR_SRC_H);
+    for (sweep = 0; sweep < 2; sweep++) {
+        if (sweep == 1) {
+            for (g = 0; g < NGRP; g++) {
+                for (h = 0; h < 2; h++) {
+                    g_hv[g][h] = cnt_h[g][h] ? (VF *)memalign(16, (size_t)cnt_h[g][h] * 2 * sizeof(VF)) : NULL;
+                    g_hn[g][h] = 0;
+                    if (cnt_h[g][h] && !g_hv[g][h]) { plog("ge: catmull tap alloc failed"); return; }
+                }
+                g_vv[g] = cnt_v[g] ? (VF *)memalign(16, (size_t)cnt_v[g] * 2 * sizeof(VF)) : NULL;
+                g_vn[g] = 0;
+                if (cnt_v[g] && !g_vv[g]) { plog("ge: catmull tap alloc failed"); return; }
+            }
+        }
+        for (X = 0; X < CR_DST_W; X++)                    /* pass H: one 1 pixel wide column per tap, u constant */
+            for (g = 0; g < NGRP; g++)
+                for (t = 0; t < hx[X].n[g]; t++) {
+                    float p = hx[X].t[g][t].pos;
+                    int half;
+                    if (p < 0.5f) p = 0.5f;
+                    if (p > (float)CR_SRC_W - 0.5f) p = (float)CR_SRC_W - 0.5f;
+                    half = p >= 320.0f;
+                    if (sweep == 0) cnt_h[g][half]++;
+                    else {
+                        float u = p - (half ? 128.0f : 0.0f);
+                        vf2(g_hv[g][half] + g_hn[g][half], u, 0.0f, (float)X, 0.0f, u, (float)CR_SRC_H, (float)(X + 1), (float)CR_SRC_H, hx[X].t[g][t].a);
+                        g_hn[g][half] += 2;
+                    }
+                }
+        for (Y = 0; Y < CR_DST_H; Y++)                    /* pass V: one 1 pixel high row per tap, v constant */
+            for (g = 0; g < NGRP; g++)
+                for (t = 0; t < vy[Y].n[g]; t++) {
+                    float p = vy[Y].t[g][t].pos;
+                    if (sweep == 0) cnt_v[g]++;
+                    else {
+                        vf2(g_vv[g] + g_vn[g], 0.0f, p, (float)CR_DST_X0, (float)(CR_DST_Y0 + Y),
+                            (float)CR_DST_W, p, (float)(CR_DST_X0 + CR_DST_W), (float)(CR_DST_Y0 + Y + 1), vy[Y].t[g][t].a);
+                        g_vn[g] += 2;
+                    }
+                }
+    }
+    for (g = 0; g < NGRP; g++) {
+        for (h = 0; h < 2; h++) if (g_hv[g][h]) sceKernelDcacheWritebackRange(g_hv[g][h], (unsigned)g_hn[g][h] * sizeof(VF));
+        if (g_vv[g]) sceKernelDcacheWritebackRange(g_vv[g], (unsigned)g_vn[g] * sizeof(VF));
+    }
+    g_taps_ok = 1;
+}
+
+/* the three groups in order A (overwrite), N (subtract), B (add); `half` >= 0 selects the texture half of pass H */
+static void blend_group(int g)
+{
+    sceGuEnable(GU_BLEND);
+    if (g == G_A) sceGuBlendFunc(GU_ADD, GU_SRC_ALPHA, GU_FIX, 0, 0x000000);
+    else if (g == G_N) sceGuBlendFunc(GU_REVERSE_SUBTRACT, GU_SRC_ALPHA, GU_FIX, 0, 0xFFFFFF);
+    else sceGuBlendFunc(GU_ADD, GU_SRC_ALPHA, GU_FIX, 0, 0xFFFFFF);
+}
+
+static void catmull_passes(void)
+{
+    int g, h;
+    /* pass H: surface -> 432 x 400 RGB565 */
+    sceGuDrawBufferList(GU_PSM_5650, (void *)(uintptr_t)GE_RTT_OFS, CR_BW);
+    sceGuScissor(0, 0, CR_DST_W, CR_SRC_H);
+    src_state();
+    sceGuTexFunc(GU_TFX_MODULATE, GU_TCC_RGB);        /* colour = texel, alpha = the tap weight in the vertex colour */
+    sceGuTexFilter(GU_LINEAR, GU_LINEAR);
+    for (g = 0; g < NGRP; g++)
+        for (h = 0; h < 2; h++) {
+            if (!g_hn[g][h]) continue;
+            blend_group(g);
+            sceGuTexImage(0, 512, 512, GE_SURF_W, (const void *)(uintptr_t)(GE_VRAM_BASE + GE_SCREEN_OFS + (h ? 128u * 2u : 0u)));
+            sceGuDrawArray(GU_SPRITES, VT_F, g_hn[g][h], 0, g_hv[g][h]);
+        }
+    sceGuDisable(GU_BLEND);
+    sceGuTexFlush();
+    sceGuTexSync();
+}
+
+static void catmull_pass_v(void)
+{
+    int g;
+    sceGuEnable(GU_TEXTURE_2D);                       /* the final pass had switched texturing off: white screen without this */
+    sceGuTexMode(GU_PSM_5650, 0, 0, 0);
+    sceGuTexImage(0, 512, 512, CR_BW, (const void *)(uintptr_t)(GE_VRAM_BASE + GE_RTT_OFS));
+    sceGuTexFunc(GU_TFX_MODULATE, GU_TCC_RGB);
+    sceGuTexFilter(GU_LINEAR, GU_LINEAR);
+    sceGuTexWrap(GU_CLAMP, GU_CLAMP);
+    for (g = 0; g < NGRP; g++) {
+        if (!g_vn[g]) continue;
+        blend_group(g);
+        sceGuDrawArray(GU_SPRITES, VT_F, g_vn[g], 0, g_vv[g]);
+    }
+    sceGuDisable(GU_BLEND);
+}
+
+/* A surface in slot 2 goes to its backing before the filter buffers use that memory (RAM copy by the GE, in the list). */
+static int trim_slot2(void)                        /* 1 = the memory is free to use */
+{
+    int out = g_slot_surf[2];
+    g_slot2_out = -1;
+    if (out < 0) return 1;
+    if (!g_backing[out]) {
+        g_backing[out] = (u8 *)memalign(16, GE_SURF_W * GE_SURF_H * 2);
+        if (!g_backing[out]) { plog("ge: surface backing alloc failed (filter)"); return 0; }
+    }
+    transfer(0, 0, GE_SURF_W, GE_SURF_H, GE_SURF_W, vram_of(2), 0, 0, GE_SURF_W, g_backing[out]);
+    g_slot2_out = out;
+    return 1;
+}
+static void restore_slot2(void)                    /* after the swap: the GE is idle, the filter buffers are dead */
+{
+    int s = g_slot2_out;
+    if (s < 0) return;
+    g_slot2_out = -1;
+    if (g_slot_surf[2] != s || !g_backing[s]) return;
+    list_open();
+    transfer(0, 0, GE_SURF_W, GE_SURF_H, GE_SURF_W, g_backing[s], 0, 0, GE_SURF_W, vram_of(2));
+}
+
+/* Ends the frame list: the surface goes through the CLUT16 pass (the selected filter) into the back buffer. Leaves the list finished
+ * (sceGuFinish); the caller syncs, waits for vblank and calls gfxge_swap(). */
+void gfxge_present_commands(void)
+{
+    int rtt = g_flt >= FLT_BOX;
+    list_open();
+    if (rtt) {
+        if (!trim_slot2()) rtt = 0;                               /* no room for the backing: plain bilinear this frame */
+        if (rtt && g_flt == FLT_CATMULL && !g_taps_ok) build_taps();
+        if (g_flt == FLT_CATMULL && !g_taps_ok) rtt = 0;          /* out of memory: plain bilinear */
+    }
+    sceGuDisable(GU_ALPHA_TEST);
+    logic_off();
+    g_mode = 0;
+    sceGuTexSync();                                   /* transfers into the screen surface must have landed */
+    sceKernelDcacheWritebackRange(gfx_clut, 16 * sizeof(u32));
+    if (rtt && g_flt == FLT_CATMULL) catmull_passes();
+    else if (rtt) box_pass1();                        /* BOX and BLEND need the half size picture */
+    sceGuDrawBufferList(GU_PSM_5650, g_back, 512);
+    sceGuScissor(0, 0, 480, 272);
+    if (rtt) { sceGuTexFlush(); sceGuTexSync(); }
+    sceGuDisable(GU_TEXTURE_2D);
+    sceGuClearColor(0xFF000000);
+    sceGuClear(GU_COLOR_BUFFER_BIT);
+
+    if (rtt && g_flt == FLT_CATMULL) {
+        catmull_pass_v();
+    } else if (rtt && g_flt == FLT_BOX) {
+        box_tex();
+        buf_sprite(BOX_W, BOX_H, GE_FINAL_X, 0, GE_FINAL_W, GE_FINAL_H);
+    } else {
+        int f = (g_flt == FLT_NEAREST) ? GU_NEAREST : GU_LINEAR;
+        src_state();
+        sceGuTexFunc(GU_TFX_REPLACE, GU_TCC_RGBA);
+        sceGuTexFilter(f, f);
+        surf_strips(GE_FINAL_X, GE_FINAL_W, 0, GE_FINAL_H);
+        if (rtt && g_flt == FLT_BLEND && g_soften > 0) {          /* the half size picture over it, weight soften / 100 */
+            const unsigned fa = (unsigned)(g_soften * 255 / 100), fb = 255u - fa;
+            box_tex();
+            sceGuEnable(GU_BLEND);
+            sceGuBlendFunc(GU_ADD, GU_FIX, GU_FIX, fa * 0x010101u, fb * 0x010101u);
+            buf_sprite(BOX_W, BOX_H, GE_FINAL_X, 0, GE_FINAL_W, GE_FINAL_H);
+            sceGuDisable(GU_BLEND);
+        }
     }
     sceGuDisable(GU_TEXTURE_2D);
     sceGuFinish();
@@ -487,6 +808,7 @@ void gfxge_swap(void)
     g_back = sceGuSwapBuffers();
     g_sync_gen++;
     ge_texcache_new_gen();
+    restore_slot2();
     if (++n % 300 == 0) { ge_texcache_log(); plog("ge: surfaces out=%u in=%u cleared=%u", g_swaps_out, g_swaps_in, g_clears_in); plog("ge: saved areas live=%d gets=%u puts=%u free-syncs=%u", g_nsaved, g_saved_gets, g_saved_puts, g_saved_syncs); }
 }
 

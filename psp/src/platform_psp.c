@@ -6,6 +6,7 @@
 #include "gfx.h"
 #include "log.h"
 #include "perf.h"
+#include "pointer.h"
 
 #include <pspkernel.h>
 #include <pspaudio.h>
@@ -18,6 +19,8 @@
 void gfxge_init_gu(void);              /* gfx_ge.c */
 void gfxge_present_commands(void);
 void gfxge_swap(void);
+void gfxge_set_filter(int mode, int soften);
+void plat_set_filter(int mode, int soften) { gfxge_set_filter(mode, soften); gfx_dirty = 1; }
 
 static u64 g_start_us;
 static u32 g_pad_now, g_pad_prev, g_edge;
@@ -61,7 +64,7 @@ void plat_init(void)
     if (th >= 0) sceKernelStartThread(th, 0, NULL);
 
     sceCtrlSetSamplingCycle(0);
-    sceCtrlSetSamplingMode(PSP_CTRL_MODE_DIGITAL);
+    sceCtrlSetSamplingMode(PSP_CTRL_MODE_ANALOG);   /* the analog stick moves the mouse cursor */
 
     plog("plat_init: gfx_clut=%p", (void *)gfx_clut);
     gfxge_init_gu();
@@ -78,6 +81,7 @@ static void present(void)
     static int n_present;
     n_present++;
     PERF_ENTER(PF_DRAW);
+    pointer_pre_present();                      /* mouse cursor sprite for this frame only (pointer.c) */
     gfxge_present_commands();
     PERF_LEAVE();
     PERF_ENTER(PF_GPU);
@@ -88,6 +92,7 @@ static void present(void)
     PERF_LEAVE();
     PERF_ENTER(PF_PRESENT);
     gfxge_swap();
+    pointer_post_present();                     /* puts the area under the sprite back (goes into the next frame's list) */
     PERF_LEAVE();
     PERF_COUNT(PC_PRESENTS, 1);
     if (log_enabled() && (n_present <= 3 || n_present % 300 == 0)) plog("present #%d", n_present);
@@ -95,22 +100,61 @@ static void present(void)
     g_last_present_ms = (u32)(now_us() / 1000);
 }
 
+static int g_dbg_latch;
+static void (*g_frame_hook)(void);
+int plat_debug_pressed(void) { int r = g_dbg_latch; g_dbg_latch = 0; return r; }
+void plat_set_frame_hook(void (*fn)(void)) { g_frame_hook = fn; }
+void plat_text_mode(int on) { (void)on; }                          /* no keyboard or mouse on the PSP */
+int  plat_text_char(void) { return 0; }
+/* Mouse pointer on the PSP = the analog stick (speed grows with the deflection; dead zone 27 of 128). Position in 1/16 pixel. */
+static int g_mpx = 320 * 16, g_mpy = 200 * 16, g_mmoved;
+static int stick_speed(int v)
+{
+    int d = v - 128, s = d < 0 ? -1 : 1;
+    if (d < 0) d = -d;
+    if (d <= 27) return 0;
+    d -= 27;                                                       /* 1..100 */
+    return s * (d * (d + 30) / 100);                               /* 1/16 px per frame: 0.2 px at the dead zone edge, about 8 px at full */
+}
+static void stick_move(int lx, int ly)
+{
+    int ox = g_mpx >> 4, oy = g_mpy >> 4;
+    g_mpx += stick_speed(lx); g_mpy += stick_speed(ly);
+    if (g_mpx < 0) g_mpx = 0;
+    if (g_mpx > 608 * 16) g_mpx = 608 * 16;
+    if (g_mpy < 0) g_mpy = 0;
+    if (g_mpy > 368 * 16) g_mpy = 368 * 16;
+    if ((g_mpx >> 4) != ox || (g_mpy >> 4) != oy) g_mmoved = 1;
+}
+void plat_mouse_set(int x, int y) { g_mpx = x * 16; g_mpy = y * 16; g_mmoved = 0; }   /* the cursor was put on an item by the pad */
+int plat_mouse(int *x, int *y)
+{
+    int m = g_mmoved;
+    g_mmoved = 0;
+    if (x) *x = g_mpx >> 4;
+    if (y) *y = g_mpy >> 4;
+    return m;
+}
+
 static void read_pad(void)
 {
     SceCtrlData pad;
     PERF_ENTER(PF_INPUT);
     g_pad_prev = g_pad_now;
-    if (sceCtrlPeekBufferPositive(&pad, 1) > 0) g_pad_now = pad.Buttons;
+    if (sceCtrlPeekBufferPositive(&pad, 1) > 0) { g_pad_now = pad.Buttons; stick_move(pad.Lx, pad.Ly); }
     g_edge |= g_pad_now & ~g_pad_prev;
+    if ((g_pad_now & ~g_pad_prev) & PSP_CTRL_SELECT) g_dbg_latch = 1;
     PERF_LEAVE();
 }
 
 void plat_frame(void)
 {
     read_pad();
+    pointer_poll();
     if (gfx_dirty) present();
     else { PERF_ENTER(PF_VSYNC); sceDisplayWaitVblankStart(); PERF_LEAVE(); }
     perf_frame();
+    if (g_frame_hook) g_frame_hook();
 }
 
 void plat_flush(void)

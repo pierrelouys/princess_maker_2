@@ -24,7 +24,7 @@ Once (nearly) every script is wired the exits run dry, so the report has two mor
 Load targets that are not in the manifest at all (data question, nothing to port) are listed apart from the real exits.
 """
 from __future__ import annotations
-import re, sys
+import os, re, sys
 from collections import Counter, defaultdict
 from pathlib import Path
 
@@ -333,9 +333,25 @@ def native_items(m: dict) -> list[dict]:
     for s_ in m['wired']:
         for (p_, _a), n_ in calls_of(m['texts'].get(s_, ''), m['prims']).items():
             use[p_] += n_
+    use_all: Counter = Counter()                              # primitive -> calls in every script the player can reach
+    for s_ in m['depths']:
+        for (p_, _a), n_ in calls_of(m['texts'].get(s_, ''), m['prims']).items():
+            use_all[p_] += n_
     for path, lines in inv.items():
         stem = path.rsplit('/', 1)[1].rsplit('.', 1)[0]
         r = pm.get(path)
+        cl = m.get('asmcls', {}).get(path)
+        if r is None and cl:
+            # classified by tools/asm_classify.py (needs --pc98): only handler / internal files are work; the rest is "no port needed"
+            calls = sum(use_all[x] for x in cl['prims'])
+            if cl['cls'] in ('handler', 'called-by-asm', 'unreferenced'):
+                sc = {'handler': lines * 0.05 + 2 * min(calls, 50), 'called-by-asm': lines * 0.03 + min(calls, 50), 'unreferenced': lines * 0.01}[cl['cls']]
+                out.append({'what': f'port `{path}`', 'kind': 'asm', 'scripts': {}, 'calls': calls, 'unlocks': [], 'depth': None,
+                            'where': f'{lines} lines, {cl["cls"]}: {cl["why"]}', 'hint': 'no row in tools/port-map.csv', 'score': sc})
+            else:
+                out.append({'what': f'{path} ({cl["cls"]})', 'kind': 'noport', 'scripts': {}, 'calls': 0, 'unlocks': [], 'depth': None,
+                            'where': f'{lines} lines', 'hint': cl['why'], 'score': 0.0})
+            continue
         if r is None:
             ref = re.search(r'\b' + re.escape(stem) + r'\b', allsrc, re.I) is not None
             dev = bool(DEV_RE.search(stem))
@@ -357,6 +373,46 @@ def native_items(m: dict) -> list[dict]:
         out.append({'what': f'{f_}:{ln_}', 'kind': 'approx', 'scripts': {}, 'calls': 0, 'unlocks': [], 'depth': None,
                     'where': f'{f_}:{ln_} ({k_})', 'hint': t_.replace('|', '/'), 'score': 30 if k_ == 'unfinished' else 15})
     return out
+
+
+def verification(m: dict) -> tuple[list[str], dict]:
+    """How much of "native" is read from the code and how much is taken on trust. Every call in every reachable script falls in one bucket:
+      listed       the handler has a switch and the call's constant first argument has its own `case` (ok / blocker / silent is read from it)
+      by default   the handler has a switch but the argument is not listed: the `default:` segment decides
+      variable     the first argument is not a number, so no case can be matched: taken as native
+      no switch    the handler has no `case` at all (if-chain, table, or one function): taken as native when marked full, else a gap
+    Only `listed` is verified. A primitive that is mostly in the other buckets is "unverifiable": its handler should list what it
+    supports (a `case N:` per function number, or a comment such as `/* functions: 1 2 3 */` next to a no-switch handler) before
+    the tool can say it is done."""
+    bound, cases = m['bound'], m['cases']
+    st: dict = defaultdict(lambda: Counter())
+    for s in m['reach_all']:
+        for (p, a), n in calls_of(m['texts'][s], m['prims']).items():
+            g = cases.get(p)
+            b = 'no switch' if g is None else 'variable' if a is None else \
+                'listed' if a in g['ok'] | g['bad'] | g['silent'] | g['weak'] else 'by default'
+            st[p][b] += n
+    tot = Counter()
+    for c in st.values():
+        tot.update(c)
+    allc = sum(tot.values()) or 1
+    L = ['## Verification: how much of "native" the tool actually read from the code', '',
+         f'{allc:,} calls in the {len(m["reach_all"])} reachable scripts: **{tot["listed"] / allc:.1%} verified** (their `case` is in the handler), '
+         f'{tot["by default"] / allc:.1%} decided by `default:`, {tot["variable"] / allc:.1%} with a variable first argument, '
+         f'{tot["no switch"] / allc:.1%} in handlers with no switch. The last three are taken as native on trust, so a gap there is invisible. '
+         'Primitives ranked by calls that are not verified:', '',
+         '| Primitive | Status | Calls | Verified | By default | Variable arg | No switch | Reading |', '|---|---|---|---|---|---|---|---|']
+    rows = []
+    for p, c in st.items():
+        unv = c['by default'] + c['variable'] + c['no switch']
+        if unv:
+            rows.append((unv, p, c))
+    for unv, p, c in sorted(rows, key=lambda r: (-r[0], r[1]))[:25]:
+        why = 'unverifiable: no switch, nothing declared (fine if the primitive has no function number)' if c['no switch'] and not c['listed'] else \
+              'mostly variable arguments' if c['variable'] >= max(c['by default'], c['no switch']) else 'relies on default'
+        L.append(f'| `{p}` | {bound.get(p) or "unbound"} | {sum(c.values())} | {c["listed"]} | {c["by default"]} | {c["variable"]} | {c["no switch"]} | {why} |')
+    L.append('')
+    return L, st
 
 
 def worklist_section(items: list[dict], top: int) -> list[str]:
@@ -467,7 +523,7 @@ def variable_blockers(texts: dict, wired: list) -> dict:
     return {'undefined': out, 'multi': multi}
 
 
-def measure() -> dict:
+def measure(pc98: Path | None = None) -> dict:
     prims = {n for n, kind, _ in load_builtins_exe(DATA / 'PM2.EXE') if kind == 'CODE'}
     wired = ri.wired_scripts()
     bound = ri.bound_primitives()
@@ -493,7 +549,17 @@ def measure() -> dict:
                          'missing': Counter({k: n for k, n in c.items() if is_missing(k[0], k[1], bound, cases)})}
     depths = load_depths(texts)
     refs = quoted_refs(texts)
-    return {'refs': refs, 'texts': texts, 'prims': prims, 'depths': depths, 'wired': wired, 'exits': exits, 'targets': targets, 'bound': bound,
+    # every script the player can reach, wired or not: the game-level view (see "Game coverage" in the report)
+    reach_all: dict[str, dict] = {}
+    for s in depths:
+        if s in texts:
+            c = calls_of(texts[s], prims)
+            reach_all[s] = {'calls': sum(c.values()),
+                            'missing': Counter({k: n for k, n in c.items() if is_missing(k[0], k[1], bound, cases)})}
+    import asm_classify
+    pc = pc98 or (Path(os.environ['PM2_PC98_SRC']) if os.environ.get('PM2_PC98_SRC') else None)
+    asmcls = asm_classify.classify(pc, [r['path'] for r in ri.read_csv(DATA / 'source_asm_inventory.csv')]) if pc else {}
+    return {'reach_all': reach_all, 'asmcls': asmcls, 'refs': refs, 'texts': texts, 'prims': prims, 'depths': depths, 'wired': wired, 'exits': exits, 'targets': targets, 'bound': bound,
             'per_script': per_script, 'cases': cases, 'vars': variable_blockers(texts, wired)}
 
 
@@ -514,7 +580,38 @@ def report(m: dict, top: int = 30, doc: dict | None = None) -> str:
           f'({nun} of {ind["nfiles"]} assembly files have no port row at all). Zero script blockers means only that the wired scripts '
           'do not hit an unbound call; it does NOT mean the port is complete. Calls with a variable first argument and primitives marked '
           'full are taken as native without being checked.', '']
-    L += worklist_section(work_items(m, doc or {}), top)
+    ra = m['reach_all']; nat = [s for s, d in ra.items() if not d['missing']]
+    wset = set(m['wired']); bad = {s: d for s, d in ra.items() if d['missing']}
+    feat: dict = defaultdict(lambda: {'scripts': set(), 'calls': 0, 'first': 10**6})
+    for s, d in bad.items():
+        for k, n in d['missing'].items():
+            f = feat[k[0]]; f['scripts'].add(s); f['calls'] += n; f['first'] = min(f['first'], m['depths'][s])
+    L += ['## Game coverage: every script the player can reach, wired or not', '',
+          f'{len(m["texts"])} scripts in the data; {len(ra)} are reachable from `{START}` through LOADs / quoted names; {len(wset & set(ra))} of those are wired. '
+          f'**{len(nat)} of {len(ra)} reachable scripts are fully native** (every call bound and handled); {len(bad)} still contain a call that is a '
+          f'blocker or silent. {len(set(m["texts"]) - set(ra))} scripts cannot be reached at all (test / developer / dead, or reached some way the tool cannot see). '
+          'This is the number that says how much of the game runs, as opposed to the assembly line count.', '']
+    if feat:
+        L += ['| Primitive with a gap | Reachable scripts it blocks | Calls | Earliest depth |', '|---|---|---|---|']
+        for p_, f in sorted(feat.items(), key=lambda kv: (-len(kv[1]['scripts']), -kv[1]['calls'], kv[0]))[:20]:
+            L.append(f'| `{p_}` | {len(f["scripts"])} | {f["calls"]} | {f["first"]} |')
+        L.append('')
+    L += verification(m)[0]
+    items_ = work_items(m, doc or {})
+    L += worklist_section([i for i in items_ if i['kind'] != 'noport'], top)
+    npz = [i for i in items_ if i['kind'] == 'noport']
+    if npz:
+        byc: dict = defaultdict(list)
+        for i in npz:
+            byc[i['what'].rsplit('(', 1)[1].rstrip(')')].append(i)
+        L += ['## Assembly files with no port row that need no port (classified by `tools/asm_classify.py`)', '',
+              f'{len(npz)} files, {sum(int(i["where"].split()[0]) for i in npz):,} lines: ' + ', '.join(f'{k} {len(v)}' for k, v in sorted(byc.items())) +
+              '. Heuristic: check the list, and correct a wrong class in `tools/asm_overrides.csv`. Add a port-map row with status `skip` '
+              'once you agree, so the count stays honest.', '', '| File | Class | Lines | Why |', '|---|---|---|---|']
+        for i in sorted(npz, key=lambda i: i['what']):
+            w, c = i['what'].rsplit(' (', 1)
+            L.append(f'| `{w}` | {c.rstrip(")")} | {i["where"].split()[0]} | {i["hint"]} |')
+        L.append('')
     notes = source_notes()
     L += [f'## Admitted approximations in the source ({len(notes)} comments)', '',
           'Comments in `src/*.c` that call themselves a stand-in, deviation, unconfirmed or not done. They sit inside handlers the script '
@@ -697,7 +794,7 @@ def main() -> int:
     ap.add_argument('--no-write', action='store_true', help='print only, do not rewrite docs/load-exits.md')
     ap.add_argument('--summary', action='store_true', help='print only the "Do next" table')
     a = ap.parse_args()
-    m = measure()
+    m = measure(a.pc98)
     text = report(m, a.top, pc98_doc(a.pc98))
     if not a.no_write:
         REPORT.write_text(text, encoding='utf-8', newline='\n')
