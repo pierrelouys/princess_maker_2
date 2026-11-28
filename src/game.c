@@ -30,6 +30,7 @@
 #include "platform.h"
 #include "music.h"
 #include "txfeed.h"
+#include "settings.h"
 #include "tour.h"
 #include "prims.h"
 #include "log.h"
@@ -252,8 +253,10 @@ static void p_TXF(void)
         snprintf(buf, sizeof(buf), "%u", (unsigned)(u16)R_BX);
         R_SI = (s16)bb_str_temp(buf);
         break;
-    case 10: txfeed_pac(2); break;                    /* normal text mode: 2 ticks per character */
-    case 11: case 12: txfeed_pac(0); break;           /* battle text mode / no-timer text mode: feed off */
+    case 10: case 11: case 12:                        /* DOS PM2.EXE: all three call WID_TEXT_PAC with AX = 0 (406e, 4075, 407c): the feed is off and
+                                                       * the text appears at once. The PC-98 source has `mov ax,2` for TXF(10); the English build does not. */
+        txfeed_pac(g_set.scroll ? 2 : 0);              /* Settings "Text scroll: Smooth" = the PC-98 feed (2 ticks per character, TXF(10) of the source) */
+        break;
     case 4:  break;   /* KANJITUME (USERTOOL.ASM): squeezes full-width katakana of a Shift-JIS name to half-width when it is longer
                        * than the limit; every other byte is copied unchanged, so for the ASCII text of the English build it
                        * changes nothing. Real no-op here, not a gap */

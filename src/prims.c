@@ -74,6 +74,7 @@ static void p567_on(void) { p567_set(); g_p567_t = plat_ticks60(); g_p567_on = 1
 static void p567_off(void) { g_p567_on = 0; }
 
 static void prims_debug_poll(void);
+static int g_adv_pending;   /* a press made during a smooth text scroll: the next @P pause is already answered */
 static void poll(void)
 {
     u32 e;
@@ -106,9 +107,10 @@ static void feed_wait(u32 end)
 {
     unsigned n0 = g_start_n;
     u32 t0 = plat_ticks60(), t1;
+    g_ok = 0;
     while (!g_feed_cut && (int)(plat_ticks60() - end) < 0) {
         poll();
-        if (g_start_n != n0) g_feed_cut = 1;
+        if (g_start_n != n0 || g_ok) { g_feed_cut = 1; g_ok = 0; }   /* a button / key shows the rest of the text at once */
     }
     /* Deviation: TIMER1 is paused while characters are typed. The scripts start TIMER1(180..320) before a line and WAIT1XX after
      * it as the time the line stays up; English lines have 2 to 3 times the characters of the Japanese ones, so at 2 ticks per
@@ -992,17 +994,46 @@ static void win_clear_text(Win *w)
     int x = win_tx(w), y = win_ty(w);
     win_checker(w->xb + w->tox, y, d->tw, d->th);          /* TEXT_CLEAR: WID_FLAME_TEXT_BOX */
     w->cx = 0; w->cy = 0; w->soft = 0; w->wn = 0;
+    g_feed_cut = 0;
     txfeed_count_reset();                   /* TKTCLR */
 }
 
-/* move the text area up by one line step and clear the bottom line */
-static void win_scroll(Win *w)
+/* move the text area up by one line step and clear the bottom line.
+ * Settings "Text scroll": Instant = the DOS build (TALKER TEXT_SCROLL type 1, "quick": one move). Smooth = the same move in 2 pixel
+ * steps, one frame each; a press of CIRCLE / CROSS / a click, or START, ends it at once (the rest is done in one move) and a
+ * CIRCLE / CROSS / click also answers the next @P pause, so the player is never held up by the animation. */
+static void win_scroll_move(Win *w, int px)
 {
     const WinDef *d = wdef(w);
     int x = win_tx(w), y = win_ty(w), wpx = d->tw * 8;
+    if (d->th > px) gfx_copy(GFX_CUR, x, y + px, GFX_CUR, x, y, wpx, d->th - px);
+    win_checker(w->xb + w->tox, y + d->th - px, d->tw, px);   /* TEXT_SCROLL: WID_FLAME_TEXT_BOX */
+}
+
+static void win_scroll(Win *w)
+{
+    const WinDef *d = wdef(w);
+    int x = win_tx(w), wpx = d->tw * 8, left = d->step;
     if (x < 0 || x + wpx > GFX_W) return;
-    if (d->th > d->step) gfx_copy(GFX_CUR, x, y + d->step, GFX_CUR, x, y, wpx, d->th - d->step);
-    win_checker(w->xb + w->tox, y + d->th - d->step, d->tw, d->step);   /* TEXT_SCROLL: WID_FLAME_TEXT_BOX */
+    static int n_log;
+    u32 t0 = plat_ticks60();
+    int steps = 0, cut = 0;
+    if (g_set.scroll) {
+        unsigned n0 = g_start_n;
+        g_ok = 0;
+        while (left > 0) {
+            int px = left < 2 ? left : 2;
+            win_scroll_move(w, px);
+            left -= px;
+            steps++;
+            if (left <= 0) break;
+            poll();
+            if (g_ok) { g_adv_pending = 1; g_ok = 0; cut = 1; break; }
+            if (g_start_n != n0) { cut = 2; break; }
+        }
+    }
+    if (left > 0) win_scroll_move(w, left);
+    if (n_log < 40) { n_log++; plog("text scroll: smooth=%d step=%d moves=%d cut=%d (1 = CIRCLE/CROSS, 2 = START) ticks=%u", g_set.scroll, d->step, steps, cut, (unsigned)(plat_ticks60() - t0)); }
 }
 
 static void win_newline(Win *w, int soft)
@@ -1111,8 +1142,7 @@ static void win_puts(const char *s, int n)
     int i, m;
     if (!w->open) return;
     m = expand(s, n, buf, sizeof(buf));
-    g_feed_cut = 0;
-    for (i = 0; i < m; i++) {
+    for (i = 0; i < m; i++) {            /* g_feed_cut stays until the next @P pause, window open or text clear */
         unsigned char ch = (unsigned char)buf[i];
         unsigned char nx = (i + 1 < m) ? (unsigned char)buf[i + 1] : 0;
         if (ch >= 0x80) {                   /* double-byte text: no CJK font in this build */
@@ -1175,6 +1205,8 @@ static void p_TXOPEN(void)
     Win *w;
     const WinDef *d;
     loadscr_release();
+    g_adv_pending = 0;
+    g_feed_cut = 0;
     if (!win_valid(t)) return;
     if (t != g_cur) win_flush(wcur());
     g_cur = t;
@@ -1360,6 +1392,8 @@ static void pause_wait(void)
     Pat back;
     int have = 0, x = 0, y = 0;
     u32 next = 0;
+    g_feed_cut = 0;
+    if (g_adv_pending) { g_adv_pending = 0; return; }       /* a press made during the smooth scroll already answered this pause */
     if (w->open) {
         const WinDef *d = wdef(w);
         x = (w->xb + d->xl / 2 - 2) * 8;
@@ -1475,7 +1509,7 @@ static void slc_draw(char items[][SLC_ITEM], int n, int sel, int x, int y, int w
  * (on the PSP it toggles between the P.M.D. FM synth and General MIDI through sceSasCore; on other targets only the
  * FM synth exists, so the row just says so), logging on/off (pm2_log.txt and the perf lines), Back. Every change is
  * saved to PM2PORT.CFG (settings.h). */
-enum { SR_MUSIC, SR_UNITS, SR_FILTER, SR_SOFTEN, SR_LOG, SR_BACK };
+enum { SR_MUSIC, SR_UNITS, SR_FILTER, SR_SOFTEN, SR_LOG, SR_BACK, SR_SCROLL };
 #ifdef PSP
 #define FILTER_MODES FLT_COUNT              /* nearest, bilinear, box 2x2, blend, Catmull-Rom */
 #else
@@ -1489,18 +1523,18 @@ static int set_has_soften(void) {
     return 0;
 #endif
 }
-static int set_rows(void) { return 5 + set_has_soften(); }
+static int set_rows(void) { return 6 + set_has_soften(); }
 static int set_kind(int i)
 {
-    static const int K[] = { SR_MUSIC, SR_UNITS, SR_FILTER, SR_SOFTEN, SR_LOG, SR_BACK };
-    if (i < 3) return K[i];
-    if (set_has_soften()) return K[i];
-    return K[i + 1];
+    /* Music, Units, Filtering, [Softness], Text scroll, Logging, Back */
+    if (i < 3) { static const int K[] = { SR_MUSIC, SR_UNITS, SR_FILTER }; return K[i]; }
+    if (set_has_soften()) { static const int K[] = { SR_SOFTEN, SR_SCROLL, SR_LOG, SR_BACK }; return K[i - 3]; }
+    { static const int K[] = { SR_SCROLL, SR_LOG, SR_BACK }; return K[i - 3]; }
 }
 #ifdef PSP
-#define SET_MAXROWS 6
+#define SET_MAXROWS 7
 #else
-#define SET_MAXROWS 5
+#define SET_MAXROWS 6
 #endif
 static const char *set_music_text(void)
 {
@@ -1521,6 +1555,7 @@ static const char *set_row_text(int kind)
         default:          return "Filtering: Bilinear";
         }
     case SR_SOFTEN: { static char b[32]; snprintf(b, sizeof(b), "Softness: %d%%", g_set.soften); return b; }
+    case SR_SCROLL: return g_set.scroll ? "Text scroll: Smooth" : "Text scroll: Instant";
     case SR_LOG:    return log_enabled() ? "Logging: On" : "Logging: Off";
     default:        return "Back";
     }
@@ -1585,6 +1620,11 @@ static void settings_menu(void)
             if (g_set.soften < 0) g_set.soften = 100;
             if (g_set.soften > 100) g_set.soften = 0;
             plat_set_filter(g_set.filter, g_set.soften);
+            settings_save();
+            settings_draw(sel, x, y, w, h);
+        } else if (kind == SR_SCROLL && flip) {
+            g_set.scroll = !g_set.scroll;
+            txfeed_pac(g_set.scroll ? 2 : 0);       /* takes effect at once, not only at the next TXF(10) */
             settings_save();
             settings_draw(sel, x, y, w, h);
         } else if (kind == SR_LOG && flip) {

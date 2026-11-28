@@ -6,7 +6,7 @@
  *  - CHARPUT waits only while the flag is on, the window type is not 4 and the demo flag TALKDEMO is not 55.
  *    A wait of 0 sets no timer. A Japanese punctuation mark (flag_kutohten, set by TK2WDCHR only) waits 4 times longer.
  *  - CHR_SHOW_CNT counts bytes shown (TK1CHR +1, TK2WDCHR +2); TKTSTL and TKTCLR set it to 0.
- *  - WID_TEXT_TIMER: AX = CHR_SHOW_CNT; below 60 adds 60; then waits that many ticks (the line `SHL AX,1` is commented out).
+ *  - WID_TEXT_TIMER (DOS PM2.EXE 12aea, not the PC-98 source): AX = CHR_SHOW_CNT * 3, at least 180; then waits that many ticks.
  * Not ported: TALKDEMO (demo mode 55, nothing in the scripts sets it that this port has seen).
  */
 #include "txfeed.h"
@@ -40,7 +40,8 @@ int  txfeed_count(void)       { return g_count; }
 
 int txfeed_reading_ticks(void)
 {
-    int c = g_count;
-    if (c < 60) c = (c + 60) & 0xFFFF;
+    /* DOS PM2.EXE WID_TEXT_TIMER (12aea): count * 3, at least 180 ticks. The PC-98 source (count, plus 60 below 60) is not the English build. */
+    int c = (g_count * 3) & 0xFFFF;
+    if (c < 180) c = 180;
     return c;
 }

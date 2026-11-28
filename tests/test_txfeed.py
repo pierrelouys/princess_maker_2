@@ -12,10 +12,10 @@ class TestTxFeed(unittest.TestCase):
         self.assertEqual(f.char_ticks(1), 0)
         self.assertEqual(f.put_text("Hello world"), 0)
 
-    def test_txf_10_is_two_ticks_per_character(self):
+    def test_txf_10_is_instant_on_dos(self):
         f = Feed()
         f.txf(10)
-        self.assertEqual(f.put_text("Hello world"), 22)        # 11 characters, the blank included
+        self.assertEqual(f.put_text("Hello world"), 0)         # DOS: TXF(10) = WID_TEXT_PAC(0)
 
     def test_txf_7_sets_any_timer_and_zero_turns_off(self):
         f = Feed()
@@ -29,13 +29,13 @@ class TestTxFeed(unittest.TestCase):
     def test_txf_11_and_12_turn_the_feed_off(self):
         for fn in (11, 12):
             f = Feed()
-            f.txf(10)
+            f.txf(7, 2)
             f.txf(fn)
             self.assertEqual(f.char_ticks(1), 0)
 
     def test_window_type_4_never_waits(self):
         f = Feed()
-        f.txf(10)
+        f.txf(7, 2)
         self.assertEqual(f.char_ticks(4), 0)
         self.assertEqual(f.char_ticks(3), 2)
 
@@ -53,15 +53,15 @@ class TestTxFeed(unittest.TestCase):
         f.txf(7, -1)
         self.assertEqual(f.wait, 0xFFFF)
 
-    def test_reading_wait_adds_60_below_60(self):
+    def test_reading_wait_is_three_per_character_min_180(self):
         f = Feed()
-        self.assertEqual(f.reading_ticks(), 60)                # nothing shown
+        self.assertEqual(f.reading_ticks(), 180)               # nothing shown
         f.count_add(59)
-        self.assertEqual(f.reading_ticks(), 119)
+        self.assertEqual(f.reading_ticks(), 180)
         f.count_add(1)
-        self.assertEqual(f.reading_ticks(), 60)                # 60 or more: the count itself
+        self.assertEqual(f.reading_ticks(), 180)               # 60 * 3
         f.count_add(40)
-        self.assertEqual(f.reading_ticks(), 100)
+        self.assertEqual(f.reading_ticks(), 300)
 
     def test_characters_are_counted_even_with_the_feed_off(self):
         f = Feed()
@@ -72,7 +72,7 @@ class TestTxFeed(unittest.TestCase):
         f = Feed()
         f.put_text("x" * 80)
         f.count_reset()
-        self.assertEqual(f.reading_ticks(), 60)
+        self.assertEqual(f.reading_ticks(), 180)
 
 
 if __name__ == "__main__":

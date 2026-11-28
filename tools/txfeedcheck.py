@@ -28,9 +28,7 @@ class Feed:
     def txf(self, fn: int, bx: int = 0) -> None:          # the TXF cases that set the feed
         if fn == 7:
             self.pac(bx)
-        elif fn == 10:
-            self.pac(2)
-        elif fn in (11, 12):
+        elif fn in (10, 11, 12):                              # DOS PM2.EXE 406e / 4075 / 407c: WID_TEXT_PAC(0)
             self.pac(0)
 
     def char_ticks(self, win_type: int, kutohten: bool = False) -> int:   # CHARPUT
@@ -48,9 +46,9 @@ class Feed:
         self.count = (self.count + n) & 0xFFFF
 
     def reading_ticks(self) -> int:                       # WID_TEXT_TIMER
-        c = self.count
-        if c < 60:
-            c = (c + 60) & 0xFFFF
+        c = (self.count * 3) & 0xFFFF                         # DOS PM2.EXE 12aea: count * 3, at least 180
+        if c < 180:
+            c = 180
         return c
 
     def put_text(self, text: str, win_type: int = 1) -> int:

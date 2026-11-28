@@ -10,7 +10,7 @@
 #endif
 static const char *const FLT_NAME[FLT_COUNT] = { "nearest", "linear", "box", "blend", "catmull" };
 
-Settings g_set = { 0, 1, 0, FILTER_DEFAULT, 35 };
+Settings g_set = { 0, 1, 0, FILTER_DEFAULT, 35, 0 };
 
 static void apply(const char *key, const char *val)
 {
@@ -20,6 +20,8 @@ static void apply(const char *key, const char *val)
     else if (!strcmp(key, "filter")) {
         int i;
         for (i = 0; i < FLT_COUNT; i++) if (!strcmp(val, FLT_NAME[i])) g_set.filter = i;
+    } else if (!strcmp(key, "scroll")) {
+        g_set.scroll = !strcmp(val, "smooth") ? 1 : 0;
     } else if (!strcmp(key, "soften")) {
         int v = atoi(val);
         g_set.soften = v < 0 ? 0 : (v > 100 ? 100 : v);
@@ -35,6 +37,7 @@ void settings_load(void)
     g_set.imperial = 0;
     g_set.filter = FILTER_DEFAULT;
     g_set.soften = 35;
+    g_set.scroll = 0;
     f = fopen(CFG_NAME, "rb");
     if (!f) return;
     while (fgets(line, sizeof(line), f)) {
@@ -53,7 +56,8 @@ void settings_save(void)
 {
     FILE *f = fopen(CFG_NAME, "wb");
     if (!f) return;
-    fprintf(f, "audio=%s\r\nlog=%s\r\nunits=%s\r\nfilter=%s\r\nsoften=%d\r\n", g_set.audio ? "sas" : "fm", g_set.log ? "on" : "off",
-            g_set.imperial ? "imperial" : "metric", FLT_NAME[g_set.filter >= 0 && g_set.filter < FLT_COUNT ? g_set.filter : FILTER_DEFAULT], g_set.soften);
+    fprintf(f, "audio=%s\r\nlog=%s\r\nunits=%s\r\nfilter=%s\r\nsoften=%d\r\nscroll=%s\r\n", g_set.audio ? "sas" : "fm", g_set.log ? "on" : "off",
+            g_set.imperial ? "imperial" : "metric", FLT_NAME[g_set.filter >= 0 && g_set.filter < FLT_COUNT ? g_set.filter : FILTER_DEFAULT], g_set.soften,
+            g_set.scroll ? "smooth" : "instant");
     fclose(f);
 }
