@@ -183,6 +183,30 @@ static int resolve_lib(const char *name, char *lib /* >= 5 */)
     return 0;
 }
 
+/* Open-handle cache for the .LBX files. Each fopen/fclose is a round trip to the storage (about 15 ms over
+ * PSPLINK host0), and every member read used to pay for both. Eight handles, least recently used is closed first. */
+#define FC_N 8
+static struct { char lib[8]; FILE *f; unsigned tick; } g_fc[FC_N];
+static unsigned g_fc_tick;
+
+static FILE *fc_get(const char *lib, const char *path)
+{
+    int i, v = 0;
+    for (i = 0; i < FC_N; i++)
+        if (g_fc[i].f && strcmp(g_fc[i].lib, lib) == 0) { g_fc[i].tick = ++g_fc_tick; return g_fc[i].f; }
+    for (i = 0; i < FC_N; i++) {
+        if (!g_fc[i].f) { v = i; break; }
+        if (g_fc[i].tick < g_fc[v].tick) v = i;
+    }
+    if (g_fc[v].f) { fclose(g_fc[v].f); g_fc[v].f = NULL; }
+    g_fc[v].f = fopen(path, "rb");
+    if (!g_fc[v].f) return NULL;
+    strncpy(g_fc[v].lib, lib, sizeof(g_fc[v].lib) - 1);
+    g_fc[v].lib[sizeof(g_fc[v].lib) - 1] = 0;
+    g_fc[v].tick = ++g_fc_tick;
+    return g_fc[v].f;
+}
+
 static Lib *open_lib(const char *lib)
 {
     int i;
@@ -288,15 +312,14 @@ static u8 *fs_read_impl(const char *name, u32 *size)
                     FILE *f;
                     u8 *buf;
                     snprintf(path, sizeof(path), "%s%s.LBX", g_dir, lib);
-                    f = fopen(path, "rb");
+                    f = fc_get(lib, path);
                     if (!f) return NULL;
                     buf = (u8 *)malloc(L->ent[i].size + 1);
-                    if (!buf) { fclose(f); return NULL; }
+                    if (!buf) return NULL;
                     fseek(f, (long)L->ent[i].off, SEEK_SET);
                     if (fread(buf, 1, L->ent[i].size, f) != L->ent[i].size) {
-                        free(buf); fclose(f); return NULL;
+                        free(buf); return NULL;
                     }
-                    fclose(f);
                     buf[L->ent[i].size] = 0;
                     if (size) *size = L->ent[i].size;
                     return buf;

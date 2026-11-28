@@ -887,7 +887,7 @@ static void render(s16 *out, int n)
         efc_block(emix);                    /* effects are not part of the song fade */
 
         for (j = 0; j < SUB; j++) {
-            float m = (mix[j] + emix[j]) * 0.22f;
+            float m = (mix[j] + emix[j]) * 0.29f;   /* was 0.22: the port was 2.4 dB under the recording of P3.M (rms 1900 against 2500) */
             int v;
             if (m > 1.0f) m = 1.0f;
             if (m < -1.0f) m = -1.0f;

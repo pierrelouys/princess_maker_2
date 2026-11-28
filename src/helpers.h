@@ -6,7 +6,7 @@
 #define PM2_HELPERS_H
 #include "common.h"
 
-void helpers_init(void);                    /* read UNITS from PM2.CNF, bind the primitives; needs symtab_load() */
-int  helpers_imperial(void);                /* 1 if PM2.CNF has UNITS = 1 (inches and pounds), else 0 */
+void helpers_init(void);                    /* bind the primitives; needs symtab_load() */
+int  helpers_imperial(void);                /* 1 if the units setting is imperial (inches and pounds), else 0 */
 
 #endif

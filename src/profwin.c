@@ -26,6 +26,7 @@
 #include "fs.h"
 #include "game.h"
 #include "gfx.h"
+#include "helpers.h"
 #include "loadscr.h"
 #include "log.h"
 #include "pt1.h"
@@ -246,6 +247,27 @@ static void all_show(void)
     profile_icon_put(*V_LOVE ? ICON_LOVE : 0, 1, x + 8, y);
 
     x = g_base_x + BODY_X; y = g_base_y + BODY_Y;
+    if (helpers_imperial()) {
+        /* DOS build, imperial: height as feet and inches (4' 6"), then the weight in pounds. The values come through the
+         * same CVT_LENGTH / CVT_WEIGHT arithmetic as the scripts use (cm * 39 / 100, kg * 221 / 100). Column layout
+         * approximated from a screenshot: height 5 columns, weight 3 columns right after it. */
+        unsigned in = (unsigned)((((u32)(u16)*V_HEIGHT * 39u) / 100u) / 100u);
+        char hb[12];
+        int k;
+        gfx_box(x * 8, y, (x + 5) * 8 - 1, y + 15, 0);
+        snprintf(hb, sizeof(hb), "%u' %2u\"", in / 12, in % 12);
+        for (k = 0; hb[k] && k < 5; k++) {
+            char c = hb[k];
+            if (c >= '0' && c <= '9') pic_put(&g_num, c - '0', x + k, y, 0);
+            else if (c != ' ') { char t[2]; t[0] = c; t[1] = 0; gfx_text((x + k) * 8, y, t, 15, 0); }
+        }
+        x += 5;  put_number_100(x, y, (int)(((u32)(u16)*V_WEIGHT * 221u) / 100u), 3);
+        x += 4;
+        put_number_100(x, y, (int)(((u32)(u16)*V_BUST * 39u) / 100u), 2);
+        x += 3;  put_number_100(x, y, (int)(((u32)(u16)*V_WAIST * 39u) / 100u), 2);
+        x += 3;  put_number_100(x, y, (int)(((u32)(u16)*V_HIP * 39u) / 100u), 2);
+        return;
+    }
     put_number_100(x, y, *V_HEIGHT, 3);
     x += 4;  put_number_100(x, y, *V_WEIGHT, 3);
     x += 5;                                    /* then the narrower fields: 2 characters each */

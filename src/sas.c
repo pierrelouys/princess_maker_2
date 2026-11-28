@@ -21,6 +21,8 @@
 #include "mmd.h"
 #include "fs.h"
 #include "log.h"
+#include "perf.h"
+#include "platform.h"
 
 #ifndef PSP
 
@@ -49,7 +51,11 @@ int  sas_playing(void)   { return 0; }
 #define NVOICES     PSP_SAS_VOICES_MAX
 #define MAX_LAYERS  4                   /* tones one note may start */
 #define MASTER      0.35f               /* headroom for many voices */
-#define FADE_SECS   1.5f
+/* MUSIC(2): the same fade as the FM driver (pmd.c, PMDL.COM 0x9D5..0x9E0 / 0xCF6 / 0x1318, DMUSIC.ASM FO_SPEED): fade value f
+ * (0..255) scales the volume by (256 - f) / 256, FO_SPEED is added every 1 / FO_STEP_HZ s, the song stops when f overflows:
+ * 85 steps, about 12 s. It was a flat 1.5 s ramp, so the music ended about 10 s early. Here f scales the output volume. */
+#define FO_SPEED    3
+#define FO_STEP_HZ  7.0f
 #define STOP_MS     20                  /* release time when everything is cut */
 #define THREAD_PRIO 0x11
 #define BANK_PHD    "PM2GM.PHD"
@@ -372,6 +378,8 @@ static Mmd           g_mmd;
 static u8           *g_song;
 static int           g_playing, g_fading;
 static float         g_gain = 1.0f;
+static int           g_fo;                  /* fade value f */
+static float         g_fo_acc;              /* samples since the last step */
 
 static void do_cmd(void)
 {
@@ -386,14 +394,14 @@ static void do_cmd(void)
         g_playing = 0;
         free(g_song); g_song = NULL;
         for (i = 0; i < 16; i++) chan_reset(&g_ch[i]);
-        if (d && mmd_load(&g_mmd, d, sz) == 0) { g_song = d; g_playing = 1; g_fading = 0; g_gain = 1.0f; }
+        if (d && mmd_load(&g_mmd, d, sz) == 0) { g_song = d; g_playing = 1; g_fading = 0; g_gain = 1.0f; g_fo = 0; g_fo_acc = 0.0f; }
         else { free(d); plog("sas: song would not load"); }
     } else if (c == CMD_STOP) {
         if (g_playing) mmd_silence(&g_mmd, &g_out);
         silence_all();
         g_playing = 0;
     } else if (c == CMD_FADE) {
-        if (g_playing) g_fading = 1;
+        if (g_playing && !g_fading) { g_fading = 1; g_fo = 0; g_fo_acc = 0.0f; }
     }
     g_cmd = CMD_NONE;
 }
@@ -405,21 +413,33 @@ static int audio_thread(SceSize args, void *argp)
     g_running = 1;
     while (!g_quit) {
         int vol;
+        u32 t0, t1, t2, t3;
+        t0 = plat_time_us();
         do_cmd();
         if (g_playing) {
             mmd_run(&g_mmd, GRAIN, &g_out);
             if (g_fading) {
-                g_gain -= (float)GRAIN / (PSP_SAS_SAMPLE_RATE * FADE_SECS);
-                if (g_gain <= 0.0f) { g_gain = 0.0f; mmd_silence(&g_mmd, &g_out); silence_all(); g_playing = 0; g_fading = 0; }
+                g_fo_acc += (float)GRAIN;
+                while (g_fo_acc >= (float)PSP_SAS_SAMPLE_RATE / FO_STEP_HZ) {
+                    g_fo_acc -= (float)PSP_SAS_SAMPLE_RATE / FO_STEP_HZ;
+                    g_fo += FO_SPEED;
+                    if (g_fo > 255) break;
+                }
+                if (g_fo > 255) { g_gain = 0.0f; g_fo = 0; mmd_silence(&g_mmd, &g_out); silence_all(); g_playing = 0; g_fading = 0; }
+                else g_gain = (float)(256 - g_fo) / 256.0f;
             }
         }
+        t1 = plat_time_us();
         __sceSasCore(&g_core, g_mix[side]);
+        t2 = plat_time_us();
         {
             u32 ef = __sceSasGetEndFlag(&g_core);               /* valid after the synthesis call */
             for (i = 0; i < NVOICES; i++) if (g_vo[i].busy && PSP_SAS_GET_FLAG_AT(ef, i)) g_vo[i].busy = 0;
         }
         vol = (int)((float)PSP_AUDIO_VOLUME_MAX * g_gain);
         sceAudioOutputPannedBlocking(g_audio_ch, vol, vol, g_mix[side]);
+        t3 = plat_time_us();
+        perf_sas(t1 - t0, t2 - t1, t3 - t2);          /* the SAS thread is not part of the main-thread total */
         side ^= 1;
     }
     /* let the cut-off voices finish their release before SAS is left alone (nothing keeps sounding into the next open) */
@@ -450,7 +470,7 @@ int sas_open(void)
     memset(g_vo, 0, sizeof(g_vo));
     for (i = 0; i < 16; i++) chan_reset(&g_ch[i]);
     memset(&g_mmd, 0, sizeof(g_mmd));
-    g_playing = g_fading = 0; g_gain = 1.0f; g_cmd = CMD_NONE; g_quit = 0; g_tick = 0;
+    g_playing = g_fading = 0; g_gain = 1.0f; g_fo = 0; g_fo_acc = 0.0f; g_cmd = CMD_NONE; g_quit = 0; g_tick = 0;
     memset(g_mix, 0, sizeof(g_mix));
     g_audio_ch = sceAudioChReserve(PSP_AUDIO_NEXT_CHANNEL, GRAIN, PSP_AUDIO_FORMAT_STEREO);
     if (g_audio_ch < 0) { plog("sas: no audio channel 0x%08X", (unsigned)g_audio_ch); return -1; }

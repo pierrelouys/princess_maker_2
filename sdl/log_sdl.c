@@ -5,18 +5,23 @@
 #include "log.h"
 #include "platform.h"
 #include "settings.h"
+#include "buildinfo.h"
 
 static FILE *g_f;
 static int g_on;
+static int g_stamped;
+void plog(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 static char g_stage[64] = "boot";
 
 void log_set_enabled(int on)
 {
     if (on && !g_f) g_f = fopen("pm2_log.txt", "w");
     g_on = on && g_f != NULL;
+    if (g_on && !g_stamped) { g_stamped = 1; plog("build: %s", pm2_build_stamp()); }   /* first line of every log */
 }
 
 int log_enabled(void) { return g_on; }
+void log_flush(void) {}
 
 void log_init(void)
 {

@@ -181,6 +181,7 @@ static void p_STRCOPY(void)
     int n = (int)strlen(src), room;
     char *dst;
     if (addr < 0 || addr >= VAR_WORDS - 1) { bb_note_unimplemented("STRCOPY:target"); return; }
+    if (wingrp_strcopy(addr, src)) return;   /* IGRP_TBL3[i]: the cell is a string pointer (wingrp.c) */
     if (items_strcopy(addr, src)) return;    /* ITEM_NAME[i], EQUIP_PROG ...: the cell holds a pointer (items.c) */
     if (savedata_strcopy(addr, src)) return; /* NAME_FIRST, NAME_FAMILY: text buffers of savedata.c */
     room = strbuf_room(addr);

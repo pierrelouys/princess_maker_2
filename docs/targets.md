@@ -47,7 +47,7 @@ cost centre adding up to the total, free memory); see `docs/wip-status.md`.
 
 ## Generic target controls
 Arrows = D-pad; Enter, Z or Space = CIRCLE (choose); X, Esc or Backspace = CROSS (cancel); Tab = START (skip);
-C, V, Q, E = TRIANGLE, SQUARE, L, R. F11 or Alt+Enter = full screen. F3 = 16:10 (like the PSP) or 4:3.
+C, V, Q, E = TRIANGLE, SQUARE, L, R. F11 or Alt+Enter = full screen.
 Game controller: D-pad, B = CIRCLE, A = CROSS, Y = TRIANGLE, X = SQUARE, shoulders, Start, Back.
 
 ## Adding a platform

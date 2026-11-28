@@ -413,6 +413,60 @@ def source_notes() -> list[tuple[str, int, str, str]]:
     return out
 
 
+_ID_RE = re.compile(r'[A-Za-z_][A-Za-z0-9_$]*')
+
+
+def _defs_of(text: str) -> tuple[set, list]:
+    """names defined by '.NAME' statements (several may share a line: '.PXX.PYY') and the (line, names) of multi-definition lines"""
+    d: set = set(); multi: list = []
+    for i, l in enumerate(text.replace('\r', '').split('\n'), 1):
+        if l.startswith('.'):
+            names = [x.upper() for x in re.findall(r'\.([A-Za-z_][A-Za-z0-9_$]*)', l.split(';')[0])]
+            d |= set(names)
+            if len(names) > 1:
+                multi.append((i, names))
+    return d, multi
+
+
+def variable_blockers(texts: dict, wired: list) -> dict:
+    """Variables the interpreter needs that nothing defines (a '.PXX.PYY' line defines both: that is what the old scan missed,
+    because it only looked at calls). Names used in IF conditions and assignments of a wired script, minus builtins,
+    definitions of the script itself and of the scripts it is loaded together with (LOAD("A,B"))."""
+    builtin = {n for n, _, _ in load_builtins_exe(DATA / 'PM2.EXE')}
+    groups: dict = {}
+    for s in texts.values():
+        for m in LOAD_RE.finditer(s):
+            parts = [x.strip().upper() for x in m.group(1).split(',')]
+            for k, part in enumerate(parts[1:], 1):
+                groups.setdefault(part, set()).update(parts[:k])
+    out: dict = defaultdict(list); multi: dict = {}
+    for n in wired:
+        if n not in texts:
+            continue
+        D, mu = _defs_of(texts[n])
+        if mu:
+            multi[n] = mu
+        for g in groups.get(n, ()):
+            if g in texts:
+                D |= _defs_of(texts[g])[0]
+        for i, l in enumerate(texts[n].replace('\r', '').split('\n'), 1):
+            st = re.sub(r'"[^"]*"|\'[^\']*\'', '', l.split(';')[0]).strip()
+            if not st or st[0] in '.*@':
+                continue
+            segs = []
+            m = re.match(r'IF\s*\((.*)\)', st)
+            if m: segs.append(m.group(1))
+            m = re.match(r'([A-Za-z_]\w*)\s*(\[[^\]]*\])?\s*(=|\+=|-=|\*=|/=|\+\+|--)(.*)', st)
+            if m: segs += [m.group(1) + ' ' + (m.group(2) or ''), m.group(4)]
+            for sg in segs:
+                for x in _ID_RE.findall(sg):
+                    x = x.upper()
+                    if len(x) < 3 or x in builtin or x in D or x == 'IF':
+                        continue
+                    out[(x, n)].append(i)
+    return {'undefined': out, 'multi': multi}
+
+
 def measure() -> dict:
     prims = {n for n, kind, _ in load_builtins_exe(DATA / 'PM2.EXE') if kind == 'CODE'}
     wired = ri.wired_scripts()
@@ -440,7 +494,7 @@ def measure() -> dict:
     depths = load_depths(texts)
     refs = quoted_refs(texts)
     return {'refs': refs, 'texts': texts, 'prims': prims, 'depths': depths, 'wired': wired, 'exits': exits, 'targets': targets, 'bound': bound,
-            'per_script': per_script, 'cases': cases}
+            'per_script': per_script, 'cases': cases, 'vars': variable_blockers(texts, wired)}
 
 
 def report(m: dict, top: int = 30, doc: dict | None = None) -> str:
@@ -557,6 +611,22 @@ def report(m: dict, top: int = 30, doc: dict | None = None) -> str:
         for k, n in d['missing'].items():
             gaps[k][s] += n
     total_missing = sum(sum(c.values()) for c in gaps.values())
+    # 1b. interpreter / variable blockers (not calls)
+    vb = m['vars']; und = vb['undefined']
+    L += ['## Variable blockers: names a wired script uses that no definition covers', '',
+          'The call scan above cannot see these: a script that reads or sets a variable nobody defined stops with "undefined symbol" / "bad definition" '
+          'in `src/bb.c`. Names in IF conditions and assignments, minus PM2.EXE builtins and the `.NAME` definitions of the script and of the scripts '
+          'loaded with it (`LOAD("A,B")`). Heuristic: names that are really calls or labels may show up; check each before porting.', '']
+    if und:
+        L += ['| Name | Script | Lines |', '|---|---|---|']
+        for (x, n), ls in sorted(und.items(), key=lambda kv: (-len(kv[1]), kv[0])):
+            L.append(f'| `{x}` | {n} | {", ".join(map(str, ls[:6]))} |')
+    else:
+        L.append('None.')
+    mu = vb['multi']
+    L += ['', f'Lines that define several variables at once (`.PXX.PYY`): {sum(len(v) for v in mu.values())} lines in {len(mu)} wired scripts. '
+          'The interpreter must apply every definition of such a line, not only the first (fixed in `src/bb.c` 2026-11-27: the "already defined" '
+          'flag was per line, so `PYY` of `.PXX.PYY` was never created). Scripts: ' + ', '.join(sorted(mu)) + '.', '']
     total_calls = sum(d['calls'] for d in ps.values())
     L += ['## Calls not native yet, by sub-call (wired scripts, by raw count)', '',
           f'{total_missing} of {total_calls} calls in the {len(ps)} wired scripts reach `bb_note_unimplemented` '

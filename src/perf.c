@@ -2,6 +2,7 @@
 #include "perf.h"
 #include "platform.h"
 #include "log.h"
+#include "music.h"
 #ifdef PSP
 #include <pspkernel.h>
 #include <malloc.h>
@@ -21,6 +22,8 @@ static int g_depth, g_cur;
 static u32 g_last, g_win, g_run, g_frames;
 static volatile u32 g_a_synth, g_a_wait;        /* written by the audio thread only, never reset */
 static u32 g_a_synth0, g_a_wait0;
+static volatile u32 g_s_seq, g_s_core, g_s_wait;     /* SAS thread, same rules */
+static u32 g_s_seq0, g_s_core0, g_s_wait0;
 
 void perf_set_enabled(int on)
 {
@@ -34,6 +37,7 @@ void perf_set_enabled(int on)
         g_frames = 0;
         g_a_synth0 = g_a_synth;
         g_a_wait0 = g_a_wait;
+        g_s_seq0 = g_s_seq; g_s_core0 = g_s_core; g_s_wait0 = g_s_wait;
         g_perf_on = 1;
     } else if (!on) {
         g_perf_on = 0;
@@ -62,6 +66,14 @@ void perf_leave(void)
 }
 
 void perf_count(int c, u32 n) { g_cnt[c] += n; }
+
+void perf_sas(u32 seq_us, u32 core_us, u32 wait_us)
+{
+    if (!g_perf_on) return;
+    g_s_seq += seq_us;
+    g_s_core += core_us;
+    g_s_wait += wait_us;
+}
 
 void perf_audio(u32 synth_us, u32 wait_us)
 {
@@ -97,7 +109,7 @@ static void mem_text(char *b, size_t n)
 
 static void report(u32 now)
 {
-    u32 acc[PF_N], cnt[PC_N], frames = g_frames, total = now - g_win, s0, w0;
+    u32 acc[PF_N], cnt[PC_N], frames = g_frames, total = now - g_win, s0, w0, q0, c0, v0;
     u64 cum = 0;
     u32 prev_h = 0, sum_h = 0;
     char line[512], mem[160];
@@ -108,6 +120,9 @@ static void report(u32 now)
     memcpy(cnt, g_cnt, sizeof(cnt));
     s0 = g_a_synth - g_a_synth0; g_a_synth0 = g_a_synth;
     w0 = g_a_wait - g_a_wait0;   g_a_wait0 = g_a_wait;
+    q0 = g_s_seq - g_s_seq0;     g_s_seq0 = g_s_seq;
+    c0 = g_s_core - g_s_core0;   g_s_core0 = g_s_core;
+    v0 = g_s_wait - g_s_wait0;   g_s_wait0 = g_s_wait;
     memset(g_acc, 0, sizeof(g_acc));
     memset(g_cnt, 0, sizeof(g_cnt));
     g_frames = 0;
@@ -139,6 +154,13 @@ static void report(u32 now)
                   (unsigned)cnt[PC_READS], (unsigned)(cnt[PC_READ_BYTES] >> 10), (unsigned)cnt[PC_PRESENTS],
                   (unsigned)((u64)s0 * 10000ull / total / 10u), (unsigned)((u64)s0 * 10000ull / total % 10u),
                   (unsigned)((u64)w0 * 10000ull / total / 10u), (unsigned)((u64)w0 * 10000ull / total % 10u), mem);
+    /* which backend is making the sound, and the SAS thread's cost when it is (ms of thread time per second) */
+    n += snprintf(line + n, sizeof(line) - (size_t)n, " | music=%s", music_mode() == MUSIC_SAS ? "SAS" : "FM");
+    if (music_mode() == MUSIC_SAS && n < (int)sizeof(line))
+        n += snprintf(line + n, sizeof(line) - (size_t)n, " sas thread ms/s: seq=%u.%u core=%u.%u wait=%u.%u",
+                      (unsigned)((u64)q0 * 10000ull / total / 10u), (unsigned)((u64)q0 * 10000ull / total % 10u),
+                      (unsigned)((u64)c0 * 10000ull / total / 10u), (unsigned)((u64)c0 * 10000ull / total % 10u),
+                      (unsigned)((u64)v0 * 10000ull / total / 10u), (unsigned)((u64)v0 * 10000ull / total % 10u));
     plog("%s", line);
 }
 

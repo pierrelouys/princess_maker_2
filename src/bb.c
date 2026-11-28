@@ -10,6 +10,7 @@
 #include "fs.h"
 #include "platform.h"
 #include "log.h"
+void prims_debug_hook(void);   /* prims.c: SELECT opens the debug menu */
 
 /* ------------------------------------------------------------------ strings */
 
@@ -193,7 +194,7 @@ typedef struct { char name[32]; int line; } Label;
 static u8    *g_text;
 static u32    g_textlen;
 static Line  *g_lines;
-static u8    *g_defdone;
+static u16   *g_defdone;     /* per line: column + 1 of the last '.' definition applied (a line may hold several, e.g. ".PXX.PYY") */
 static int    g_nlines;
 static Label  g_label[LABEL_MAX];
 static int    g_nlabel;
@@ -247,7 +248,7 @@ static int script_index(void)
     /* a final empty fragment after the last line break is not a line */
     if (n > 0 && g_lines[n - 1].n == 0) n--;
     g_nlines = n;
-    g_defdone = (u8 *)calloc((size_t)(n ? n : 1), 1);
+    g_defdone = (u16 *)calloc((size_t)(n ? n : 1), sizeof(u16));
     if (!g_defdone) return -1;
 
     g_nlabel = 0;
@@ -624,8 +625,10 @@ static int call_args(Cur *c)
 static int define_stmt(Cur *c, int L)
 {
     char name[32], sy[32];
-    int size = 1, addr = 0, apply = !g_defdone[L], k = 0;
+    int size = 1, addr = 0, apply, k = 0;
+    int dcol = c->p;
 
+    apply = (dcol + 1 > (int)g_defdone[L]);   /* each definition of the line is applied once, by column */
     c->p++;                       /* '.' */
     if (!getsym(c, name, sizeof(name))) return -1;
     skipsp(c);
@@ -647,7 +650,7 @@ static int define_stmt(Cur *c, int L)
         g_user[g_nuser].addr = addr;
         g_user[g_nuser].size = size;
         g_nuser++;
-        g_defdone[L] = 1;
+        g_defdone[L] = (u16)(dcol + 1);
     }
     skipsp(c);
     if (c->p < c->n && c->s[c->p] == '=') {
@@ -914,6 +917,7 @@ void bb_run(void)
     g_run = 1;
     g_budget = 0;
     while (g_run) {
+        prims_debug_hook();
         if (g_have_pending) {
             char nm[64];
             snprintf(nm, sizeof(nm), "%s", g_pending);

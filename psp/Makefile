@@ -1,7 +1,7 @@
 # Native PSP target. Shared game code is in ../src, PSP-only code in src/ here.
 TARGET = PM2PORT
 CORE = ../src
-CORE_OBJS = settings perf fs gaiji dsksel savedata ending pt1 gfx font_fallback symtab calendar game bb prims pmd mmd sas music musya loadscr mainscr pcalc items itemwin wingrp vvram anime util helpers schedule txfeed tour iconwin profwin ivent girlwin namein main
+CORE_OBJS = settings perf fs gaiji dsksel savedata ending pt1 gfx font_fallback symtab calendar game bb prims pmd mmd sas music musya loadscr mainscr pcalc items itemwin wingrp vvram anime util helpers schedule txfeed tour iconwin profwin ivent girlwin namein buildinfo main
 OBJS = $(addprefix $(CORE)/,$(addsuffix .o,$(CORE_OBJS))) src/platform_psp.o src/log_psp.o src/mem_psp.o
 
 INCDIR = $(CORE)
@@ -28,6 +28,13 @@ include $(PSPSDK)/lib/build.mak
 # debug screen and no networking, so those two (and pspdebug) are dropped; only what is used stays. This comes after
 # the include on purpose: build.mak's own assignment would otherwise win.
 LIBS = -lpspgu -lpspaudio -lpspsascore -lm -lpspdisplay -lpspge -lpspctrl
+
+# Build stamp (UTC) for the log: buildinfo.o is rebuilt on every make run (FORCE), the others are not touched.
+BUILD_STAMP := $(shell date -u '+%Y-%m-%d %H:%M:%S UTC')
+$(CORE)/buildinfo.o: CFLAGS += -DPM2_BUILD_STAMP='"$(BUILD_STAMP)"'
+$(CORE)/buildinfo.o: FORCE
+FORCE:
+.PHONY: FORCE
 
 # After a successful build, put the finished EBOOT.PBP in the project root (next to data/).
 all: ../EBOOT.PBP

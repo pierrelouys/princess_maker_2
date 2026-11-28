@@ -20,6 +20,7 @@ void music_init(void)
         if (!sas_available() || sas_open() != 0) { plog("music: SAS not available, using FM"); g_mode = MUSIC_FM; }
     }
     if (g_mode == MUSIC_FM) pmd_init();
+    plog("music: backend at start-up = %s", g_mode == MUSIC_SAS ? "SAS (General MIDI)" : "FM (PMD)");
 }
 
 void music_shutdown(void)
@@ -36,6 +37,7 @@ void music_play(int n)
     if (n == g_cur) return;
     g_cur = n;
     g_track = n;
+    plog("music: play %d (%s)", n, g_mode == MUSIC_SAS ? "SAS" : "FM");
     if (g_mode == MUSIC_SAS) sas_play(n); else pmd_play(n);
 }
 
@@ -48,6 +50,7 @@ void music_stop(void)
 
 void music_fade(void)
 {
+    plog("music: fade out");
     g_cur = 0;
     g_track = 0;
     if (g_mode == MUSIC_SAS) sas_fade(); else pmd_fade();
@@ -74,6 +77,7 @@ int music_set_mode(int mode)
         g_mode = MUSIC_FM;
         pmd_init();
     }
+    plog("music: backend switched to %s (track %d is carried over)", g_mode == MUSIC_SAS ? "SAS (General MIDI)" : "FM (PMD)", again);
     g_cur = 0;
     g_track = 0;
     g_set.audio = g_mode == MUSIC_SAS ? 1 : 0;

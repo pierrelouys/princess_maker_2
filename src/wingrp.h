@@ -9,7 +9,8 @@
 #define PM2_WINGRP_H
 #include "common.h"
 
-void wingrp_init(void);     /* resolves IGRP_* cells and binds the primitives; needs symtab_load() */
+void wingrp_init(void);
+int  wingrp_strcopy(int word_addr, const char *src);   /* STRCOPY into a cell of IGRP_TBL3: 1 = handled */     /* resolves IGRP_* cells and binds the primitives; needs symtab_load() */
 
 /* For other window modules (iconwin.c): the saved-area list and the text routine of this file.
  * wingrp_open_frame: BACK_SAVE of the area, then the normal frame (WID_GAWA with the checker fill); x in 8 pixel columns,

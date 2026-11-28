@@ -72,11 +72,13 @@ static void p567_tick(void)
 static void p567_on(void) { p567_set(); g_p567_t = plat_ticks60(); g_p567_on = 1; }
 static void p567_off(void) { g_p567_on = 0; }
 
+static void prims_debug_poll(void);
 static void poll(void)
 {
     u32 e;
     p567_tick();
     plat_frame();
+    prims_debug_poll();
     e = plat_pressed();
     if (e & PM2_BTN_START) { g_skip = 1; g_start_n++; }
     if (e & (PM2_BTN_CROSS | PM2_BTN_CIRCLE)) g_ok = 1;
@@ -221,6 +223,8 @@ static void set_fade(int level, int white)
 /* A real palette write (PALET_SET) replaces the all-black palette that EFC(7) leaves, so the picture shows. */
 void prims_show_screen(void) { set_fade(256, 0); }
 
+#define EFC_FADE_TICKS 42
+
 static void ramp(int l0, int w0, int l1, int w1, int frames)
 {
     int i;
@@ -262,15 +266,18 @@ static void p_EFC(void)
     loadscr_release();
     win_flush_all();
     switch (R_AX) {
-    case 0:  ramp(0, 0, 256, 0, 16); break;                    /* fade in */
-    case 1:  ramp(g_level, g_white, 0, 0, 16); break;          /* fade out */
-    case 2:  ramp(256, 0, 256, 256, 6); ramp(256, 256, 256, 0, 10); break;   /* white flash */
-    case 3:  ramp(256, 256, 256, 0, 16); break;                /* white in */
-    case 4:  ramp(256, 0, 256, 256, 16); break;                /* white out */
+    /* PLTEFC.ASM: FEDIN / FEDOUT / WHTIN / WHTOUT run IPLMLP = 20 steps plus a last redraw, each step DSPWAIT = IPLMSW
+     * (WAIT_TIMER) = 2 V-syncs: 21 * 2 = 42 ticks (0.7 s). They were 16 here, which made every scene change 0.4 s short
+     * and moved the opening's scripted MUSIC(2) (PARAINIT title) about 3 s early against the real game. */
+    case 0:  ramp(0, 0, 256, 0, EFC_FADE_TICKS); break;                    /* fade in */
+    case 1:  ramp(g_level, g_white, 0, 0, EFC_FADE_TICKS); break;          /* fade out */
+    case 2:  ramp(256, 0, 256, 256, 9); ramp(256, 256, 256, 0, 9); break;  /* white flash: WHTFLS, 3 x (3 waits x 2) = 18 ticks */
+    case 3:  ramp(256, 256, 256, 0, EFC_FADE_TICKS); break;                /* white in */
+    case 4:  ramp(256, 0, 256, 256, EFC_FADE_TICKS); break;                /* white out */
     case 7:  set_fade(0, 0); break;                            /* blackout */
     case 8:  set_fade(256, 256); break;                        /* white */
-    case 9:  ramp(128, 0, 256, 0, 16); break;                  /* 50% to normal */
-    case 10: ramp(256, 0, 128, 0, 16); break;                  /* 50% down */
+    case 9:  ramp(128, 0, 256, 0, 22); break;                  /* 50% to normal (BRIIN: 10 steps + 1, 2 ticks each) */
+    case 10: ramp(256, 0, 128, 0, 22); break;                  /* 50% down (BRIOUT) */
     case 16: set_fade(256, 0); break;                          /* normal colour */
     case 17: set_fade(128, 0); break;                          /* 50% down, instant */
     case 14: efc_palfade(); break;                             /* palette overlap: table 1 -> table 0 */
@@ -654,6 +661,7 @@ static void p_PARC(void)
     case 2:  child_run(); break;
     case 3:  R_ES = 0; R_DI = 0; break;                   /* buffer address: unused natively */
     case 4:                                               /* timer 1 wait and key check */
+        g_skip = 0;                                       /* a START from before this wait is not a key press of it */
         while (!timer_done() && !g_skip) poll();
         R_AX = g_skip ? 1 : 0;
         g_skip = 0;
@@ -662,7 +670,9 @@ static void p_PARC(void)
     case 6: R_AX = 0; break;                              /* EMS check: no expanded memory */
     case 7: case 8: break;                                /* MIDI flag (void) / load everything into EMS: nothing to do */
     case 9:                                               /* ten key check: AX key code, BX 1 HELP 2 HOME 3 PLUS 4 ESC, -1 = none */
+        poll();
         R_AX = g_skip ? 0 : -1; R_BX = g_skip ? 3 : -1;   /* START = PLUS */
+        g_skip = 0;                                       /* one press is reported once */
         break;
     case 10: break;                                       /* wait for the mouse buttons to be released: no mouse */
     default: R_AX = 0; R_BX = 0; break;
@@ -769,7 +779,8 @@ static void p_LOAD(void)
 static void p_WAIT1(void)       /* wait for TIMER1 to run out */
 {
     win_flush_all();
-    while (!timer_done() && !g_skip) poll();
+    /* WAIT1 (BBCTOOL3.ASM) loops on the timer alone: no key ends it. A stale START flag used to cut every wait short. */
+    while (!timer_done()) poll();
 }
 
 static void p_END(void) { bb_stop("END"); }
@@ -1121,7 +1132,9 @@ static void p_TXOPEN(void)
     txfeed_count_reset();                   /* WID_TEXT_OPEN: TKTSTL, TKTCLR */
     w = &g_win[t];
     d = &WDEF[t];
-    if (w->open) return;
+    /* WID_TEXT_OPEN (KOSO4/WIDTEXT.ASM) has no "already open" test: every call saves the area (WIDAREA_BACK), paints the frame
+     * and face and clears the text. Scripts reopen a window they never closed (EVNT029 / RPGMEN GIRL_DOWN_CHK: TXOPEN(2) for
+     * "Oh no!", the map is redrawn by WWMUSYA(8,2) / WWIVENT, then TXOPEN(2) again); returning here left the box unpainted. */
     pat_free(&w->back);
     pat_free(&w->fback);
     gfx_get(&w->back, w->xb * 8, w->y, d->xl * 8, d->yl);
@@ -1199,7 +1212,7 @@ static void p_TXSYU(void)
     txface_name(name);
 }
 
-static void p_TXT(void) { const char *s = bb_str((u16)R_SI); win_puts(s, (int)strlen(s)); }
+static void p_TXT(void) { const char *s = bb_str((u16)R_SI); win_puts(s, (int)strlen(s)); win_flush(wcur()); }
 /* TXCLR = WID_TEXT_CLR -> TKTCLR (BBCTOOL3.ASM): clear the text area, cursor home, typing counter zero. Same as the @C code. */
 static void p_TXCLR(void) { host_direct('C'); }
 
@@ -1208,6 +1221,7 @@ static void p_TXA(void)
     const char *s = game_strvar(bb_arg_addr(0));      /* a STRCOPY text buffer, else a string handle */
     if (!s) s = bb_str((u16)R_AX);
     win_puts(s, (int)strlen(s));
+    win_flush(wcur());                      /* the original puts every character at once: no word is held back */
 }
 
 void host_print_line(const u8 *s, int n)
@@ -1307,6 +1321,8 @@ static void pause_wait(void)
             next = plat_ticks60() + 20;
         }
     }
+    plat_frame();
+    (void)plat_pressed();                   /* MSWWAT waits for a press made now, not one left over from the text typing */
     g_ok = 0;
     while (!g_ok) {
         if (have && (int)(plat_ticks60() - next) >= 0) {
@@ -1343,7 +1359,17 @@ void host_direct(int ch)
         feed_wait(plat_ticks60() + (u32)txfeed_reading_ticks());
         break;
     default:
-        if (ch >= '1' && ch <= '9') txfeed_count_reset();   /* @1..@9 = WID_TEXT_STRIME: TKTSTL (window selection itself is not done here) */
+        /* @1..@9 = DIRECT_CMND_TXSLCT (BBCOMPIL.ASM) -> WID_TEXT_STRIME (WIDTEXT.ASM): make text window n the current one (location
+         * and style tables, TKTSTL). No frame, no clear. Scripts open window 2 and 3 together and switch between them with @2 / @3
+         * (SCNCASTL guard talk); without the switch every line went to the window opened last. '@0' and values above 9 are ignored. */
+        if (ch >= '1' && ch <= '9') {
+            int t = ch - '0';
+            if (win_valid(t)) {
+                if (t != g_cur) win_flush(w);
+                g_cur = t;
+            }
+            txfeed_count_reset();
+        }
         break;
     }
 }
@@ -1455,7 +1481,7 @@ static void slc_draw(char items[][SLC_ITEM], int n, int sel, int x, int y, int w
  * (on the PSP it toggles between the P.M.D. FM synth and General MIDI through sceSasCore; on other targets only the
  * FM synth exists, so the row just says so), logging on/off (pm2_log.txt and the perf lines), Back. Every change is
  * saved to PM2PORT.CFG (settings.h). */
-#define SET_ROWS 3
+#define SET_ROWS 4
 static const char *set_music_text(void)
 {
     return music_mode() == MUSIC_SAS ? "Music: General MIDI (PSP SAS)" : "Music: P.M.D. FM synth";
@@ -1466,8 +1492,9 @@ static void settings_draw(int sel, int x, int y, int w, int h)
     int i;
     const char *rows[SET_ROWS];
     rows[0] = set_music_text();
-    rows[1] = log_enabled() ? "Logging: On" : "Logging: Off";
-    rows[2] = "Back";
+    rows[1] = g_set.imperial ? "Units: Imperial (ft, lb)" : "Units: Metric (cm, kg)";
+    rows[2] = log_enabled() ? "Logging: On" : "Logging: Off";
+    rows[3] = "Back";
     gfx_box(x, y, x + w - 1, y + h - 1, WIN_EDGE);
     gfx_box(x + 2, y + 2, x + w - 3, y + h - 3, WIN_BG);
     gfx_text(x + 12, y + 8, "Settings", WIN_TEXT, 0);
@@ -1497,11 +1524,15 @@ static void settings_menu(void)
             music_set_mode(music_mode() == MUSIC_SAS ? MUSIC_FM : MUSIC_SAS);
             settings_draw(sel, x, y, w, h);
         } else if (sel == 1 && (e & (PM2_BTN_LEFT | PM2_BTN_RIGHT | PM2_BTN_CIRCLE))) {
+            g_set.imperial = !g_set.imperial;
+            settings_save();
+            settings_draw(sel, x, y, w, h);
+        } else if (sel == 2 && (e & (PM2_BTN_LEFT | PM2_BTN_RIGHT | PM2_BTN_CIRCLE))) {
             log_set_enabled(!log_enabled());
             g_set.log = log_enabled();
             settings_save();
             settings_draw(sel, x, y, w, h);
-        } else if (sel == 2 && (e & PM2_BTN_CIRCLE)) {
+        } else if (sel == 3 && (e & PM2_BTN_CIRCLE)) {
             done = 1;
         }
         if (e & PM2_BTN_CROSS) done = 1;
@@ -1513,6 +1544,23 @@ static void settings_menu(void)
 
 /* SLCT("a,b,c") / SLCTX: choose with up/down and CIRCLE; CROSS cancels (-1) unless cancelling is disabled.
  * Result: ISLCT and DX = chosen index from 0. */
+static void slc_run(int allow_cancel);
+
+/* Debug menu, opened in game by SELECT (PSP) / F1 (SDL), see prims_debug_hook() below. Was a row of the title menu. The original's debug screens are the developer menu scripts TEST (the "Test,
+ * Fortune Teller, Show faces, ..." menu; TEST04 / TEST05 / TEST02 hang off it) and TEST02 (the "Mad Eddy" debug shop:
+ * give gold, internal parameters, event flags, skip month / year, choose tournament ...), both in TXTX.LBX; other scripts of
+ * the original (KAIMONO, EEWORK) LOAD them the same way. Here the chosen script is simply loaded; the original menu text
+ * is the script's own. Returns the script name, or NULL when cancelled. */
+static const char *debug_menu(void)
+{
+    static const char *const SCR[2] = { "TEST", "TEST02" };
+    int r;
+    R_SI = (s16)bb_str_temp("TEST: developer menu,TEST02: debug shop");
+    slc_run(1);
+    r = (s16)R_DX;
+    return (r >= 0 && r < 2) ? SCR[r] : NULL;
+}
+
 static void slc_run(int allow_cancel)
 {
     char items[SLC_MAX][SLC_ITEM];
@@ -1575,6 +1623,37 @@ static void slc_run(int allow_cancel)
 }
 
 static void p_SLCT(void)  { slc_run(1); }
+
+/* Debug menu from anywhere in the game. SELECT is sampled as a held button (plat_buttons) in every frame wait (poll) and between
+ * script lines (bb_run), so the press is not lost to the code that consumes plat_pressed(). The menu itself opens only between
+ * two script lines, never inside a primitive. Choosing TEST or TEST02 LOADs that script (the running one is abandoned, as
+ * the scripts' own LOAD does; TEST returns to MAINLOOP); cancelling goes back to where the script was, with ISLCT / DX kept. */
+static int g_dbg_prev, g_dbg_req, g_dbg_busy;
+static void prims_debug_poll(void)
+{
+    int b = (plat_buttons() & PM2_BTN_SELECT) != 0;
+    if (b && !g_dbg_prev) g_dbg_req = 1;
+    g_dbg_prev = b;
+}
+
+void prims_debug_hook(void)
+{
+    const Sym *is;
+    s16 keep_isl = 0, keep_dx, keep_si;
+    const char *dbg;
+    prims_debug_poll();
+    if (!g_dbg_req || g_dbg_busy) return;
+    g_dbg_req = 0;
+    g_dbg_busy = 1;
+    is = symtab_find("ISLCT");
+    if (is && is->is_data) keep_isl = g_var[is->addr];
+    keep_dx = R_DX; keep_si = R_SI;
+    dbg = debug_menu();
+    if (is && is->is_data) g_var[is->addr] = keep_isl;
+    R_DX = keep_dx; R_SI = keep_si;
+    if (dbg && load_ok(dbg)) bb_request_load(dbg);
+    g_dbg_busy = 0;
+}
 
 /* For musya.c, WWMUSYA(15, "a,b,c", flag): the same window as SLCT with the list taken from SI. Returns the chosen index from 0.
  * No cancel (the RPG select window of the original has none we know of; CROSS would otherwise end a pilgrimage by accident).

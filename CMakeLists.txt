@@ -11,7 +11,7 @@ endif()
 
 set(PM2_CORE
   src/bb.c src/settings.c src/perf.c src/calendar.c src/font_fallback.c src/fs.c src/gaiji.c src/game.c src/gfx.c src/loadscr.c
-  src/dsksel.c src/savedata.c src/ending.c src/girlwin.c src/helpers.c src/iconwin.c src/items.c src/itemwin.c src/ivent.c src/main.c src/mainscr.c src/mmd.c src/music.c src/musya.c src/namein.c src/pcalc.c src/pmd.c src/prims.c src/profwin.c src/pt1.c src/sas.c src/schedule.c src/symtab.c src/tour.c src/txfeed.c src/util.c src/anime.c src/vvram.c src/wingrp.c)
+  src/dsksel.c src/savedata.c src/ending.c src/girlwin.c src/helpers.c src/iconwin.c src/items.c src/itemwin.c src/ivent.c src/main.c src/mainscr.c src/mmd.c src/music.c src/musya.c src/namein.c src/pcalc.c src/pmd.c src/prims.c src/profwin.c src/pt1.c src/sas.c src/schedule.c src/symtab.c src/tour.c src/txfeed.c src/util.c src/anime.c src/vvram.c src/wingrp.c src/buildinfo.c)
 set(PM2_SDL_BACKEND sdl/platform_sdl.c sdl/log_sdl.c)
 
 find_package(SDL2 REQUIRED)
@@ -24,7 +24,16 @@ else()
   add_executable(pm2 ${PM2_CORE} ${PM2_SDL_BACKEND})
 endif()
 
-target_include_directories(pm2 PRIVATE src)
+target_include_directories(pm2 PRIVATE src ${CMAKE_BINARY_DIR})
+
+# Build stamp for the log (UTC): buildinfo_gen.h is rewritten on every build, and buildinfo.c depends on it.
+file(WRITE ${CMAKE_BINARY_DIR}/buildinfo_gen.h "#define PM2_BUILD_STAMP \"(not built yet)\"\n")
+add_custom_target(pm2_buildinfo
+  COMMAND ${CMAKE_COMMAND} -DOUT=${CMAKE_BINARY_DIR}/buildinfo_gen.h -P ${CMAKE_SOURCE_DIR}/cmake/buildinfo.cmake
+  BYPRODUCTS ${CMAKE_BINARY_DIR}/buildinfo_gen.h)
+add_dependencies(pm2 pm2_buildinfo)
+set_source_files_properties(src/buildinfo.c PROPERTIES COMPILE_DEFINITIONS PM2_BUILD_HEADER=1
+                            OBJECT_DEPENDS ${CMAKE_BINARY_DIR}/buildinfo_gen.h)
 target_compile_definitions(pm2 PRIVATE PM2_SDL=1)
 target_compile_options(pm2 PRIVATE -Wall -Wextra)
 

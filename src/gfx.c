@@ -110,12 +110,15 @@ void gfx_set_fade(int level256, int white256)
     refresh();
 }
 
+/* DOS/V build: the palette goes through the 6 bit VGA DAC (0..63), shown as 8 bit by (v << 2) | (v >> 4). Checked against a
+ * DOS screenshot of the status screen: the DOS colours 81, 134, 170, 239, 203, 223 ... are these values, not the 4 bit
+ * multiples of 17 of the PC-98 palette (85, 136, 170, 238, 204, 221 ...). */
 static int quant(float c)
 {
-    int q = (int)(c * 15.0f + 0.5f);
+    int q = (int)(c * 63.0f + 0.5f);
     if (q < 0) q = 0;
-    if (q > 15) q = 15;
-    return q * 17;
+    if (q > 63) q = 63;
+    return (q << 2) | (q >> 4);
 }
 
 static void hsb_rgb(int h, int s, int v, u8 *r, u8 *g, u8 *b)

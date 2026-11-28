@@ -35,6 +35,7 @@ void perf_enter(int bucket);
 void perf_leave(void);
 void perf_count(int counter, u32 n);
 void perf_frame(void);                  /* one frame done (main thread); logs once per second */
+void perf_sas(u32 seq_us, u32 core_us, u32 wait_us);   /* SAS audio thread: sequencer / __sceSasCore / blocked in sceAudio */
 void perf_audio(u32 synth_us, u32 wait_us);   /* audio thread: time mixing / time blocked in sceAudio */
 
 #define PERF_ENTER(b)    do { if (g_perf_on) perf_enter(b); } while (0)

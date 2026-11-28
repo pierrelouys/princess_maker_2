@@ -39,62 +39,20 @@
 #include "symtab.h"
 #include "prims.h"
 #include "log.h"
+#include "settings.h"
 
-static int g_imperial;
-
-int helpers_imperial(void) { return g_imperial; }
-
-static int key_is_units(const char *p)
-{
-    static const char K[] = "UNITS";
-    int i;
-    for (i = 0; i < 5; i++) {
-        char c = p[i];
-        if (c >= 'a' && c <= 'z') c = (char)(c - 32);
-        if (c != K[i]) return 0;
-    }
-    return 1;
-}
-
-/* PM2.CNF: lines "KEY = value"; '#' starts a comment. Only UNITS matters here. */
-static void read_cnf(void)
-{
-    u32 n = 0;
-    u8 *d = fs_read_loose("PM2.CNF", &n);
-    u32 i = 0;
-    g_imperial = 0;
-    if (!d) return;
-    while (i < n) {
-        u32 e = i;
-        char line[128];
-        u32 len, k = 0;
-        while (e < n && d[e] != '\n' && d[e] != '\r') e++;
-        len = e - i;
-        if (len >= sizeof(line)) len = sizeof(line) - 1;
-        memcpy(line, d + i, len);
-        line[len] = 0;
-        while (k < len && (line[k] == ' ' || line[k] == '\t')) k++;
-        if (line[k] != '#' && key_is_units(line + k)) {
-            k += 5;
-            while (line[k] == ' ' || line[k] == '\t' || line[k] == '=') k++;
-            if (line[k] >= '0' && line[k] <= '9') g_imperial = atoi(line + k);   /* the EXE stores the number as given */
-        }
-        while (e < n && (d[e] == '\n' || d[e] == '\r')) e++;
-        i = e;
-    }
-    free(d);
-}
+int helpers_imperial(void) { return g_set.imperial; }   /* the setting (settings.c); PM2.CNF UNITS is no longer read */
 
 /* ------------------------------------------------------------------ CVT_* (English build) */
 
 static void p_CVT_LENGTH(void)
 {
-    if (g_imperial) R_AX = (s16)(u16)(((u32)(u16)R_AX * 39u) / 100u);
+    if (g_set.imperial) R_AX = (s16)(u16)(((u32)(u16)R_AX * 39u) / 100u);
 }
 
 static void p_CVT_WEIGHT(void)
 {
-    if (g_imperial) R_AX = (s16)(u16)(((u32)(u16)R_AX * 221u) / 100u);
+    if (g_set.imperial) R_AX = (s16)(u16)(((u32)(u16)R_AX * 221u) / 100u);
 }
 
 /* ------------------------------------------------------------------ CK_LVL, CK_GUARA */
@@ -260,6 +218,5 @@ static const PrimEntry TABLE[] = {
 
 void helpers_init(void)
 {
-    read_cnf();
     symtab_bind(TABLE);
 }

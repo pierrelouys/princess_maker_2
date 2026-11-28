@@ -33,6 +33,8 @@
 #include "bb.h"
 #include "fs.h"
 #include "gaiji.h"
+#include "game.h"
+#include "helpers.h"
 #include "gfx.h"
 #include "loadscr.h"
 #include "log.h"
@@ -401,16 +403,96 @@ static void win_gold_update(int handle, int rec, int value)   /* WIDGRGOLD_UPD *
     gold_value(cget(&GX, 0), cget(&GY, 0), rec, value);
 }
 
+/* The EXE's string tables the script reads (DEF_STR_BROOD[], DEF_STR_SIKYU[], DEF_STR_STAR[]) are arrays of data segment pointers in the
+ * original. The port keeps no EXE data image, so those cells were 0 and the PROFILE rows for blood type and sign stayed
+ * empty. Here the tables are read from PM2.EXE (4 pointers to "A" "B" "O" "AB", then 12 pointers to the signs) and the
+ * cells get string handles. */
+static void strtab_fill(const char *sym, const u8 *d, u32 n, u32 tab, int cnt, u32 base)
+{
+    const Sym *y = symtab_find(sym);
+    int i;
+    if (!y || !y->is_data) return;
+    for (i = 0; i < cnt && i < y->size; i++) {
+        u32 o = base + (u32)(d[tab + 2 * i] | (d[tab + 2 * i + 1] << 8));
+        if (o >= n) continue;
+        g_var[y->addr + i] = (s16)bb_str_perm((const char *)d + o);
+    }
+}
+
+static void strtabs_init(void)
+{
+    static const u8 SIG[] = { 'A', 0, 'B', 0, 'O', 0, 'A', 'B', 0 };
+    u32 n = 0, i;
+    u8 *d = fs_read_loose("PM2.EXE", &n);
+    if (!d) return;
+    for (i = 8; i + 16 + 24 < n; i++) {
+        u32 p0, base;
+        if (memcmp(d + i, SIG, sizeof(SIG)) != 0) continue;
+        p0 = (u32)(d[i - 8] | (d[i - 7] << 8));
+        if (p0 > i) continue;
+        base = i - p0;                       /* file offset of data segment offset 0 */
+        if (d[i - 6] != (u8)(p0 + 2) || d[i - 4] != (u8)(p0 + 4)) continue;   /* the next pointers address B and O */
+        strtab_fill("DEF_STR_BROOD", d, n, i - 8, 4, base);
+        strtab_fill("DEF_STR_SIKYU", d, n, i + 10, 12, base);
+        break;
+    }
+    /* DEF_STR_STAR[10]: 10 pointers (Sol, The Moon, Mars, Mercury, Jupiter, Venus, Saturn, Uranus, Neptune, Hades) in the data
+     * segment, right in front of those strings. Read by SCNSYUGO OPEN_SYUGO (TXA(DEF_STR_STAR[P_SYUGOSEI]) TXT(\":\") = the
+     * speaker label of the guardian star's window). The data base is taken from the first pointer, as above. */
+    for (i = 20; i + 16 < n; i++) {
+        u32 p0, base;
+        if (memcmp(d + i, "Sol\0The Moon\0", 13) != 0) continue;
+        p0 = (u32)(d[i - 20] | (d[i - 19] << 8));
+        if (p0 > i) continue;
+        base = i - p0;
+        if ((u32)(d[i - 18] | (d[i - 17] << 8)) + base != i + 4) continue;     /* the second pointer addresses \"The Moon\" */
+        strtab_fill("DEF_STR_STAR", d, n, i - 20, 10, base);
+        break;
+    }
+    free(d);
+}
+
+/* Text of one PROFILE value cell: a text written into the cell by STRCOPY(IGRP_TBL3[i]) (VALSTR / BORTHDAYSTR), a string
+ * handle, or NAME_FIRST / NAME_FAMILY (pointers to the name buffers in the original; their buffers are in savedata.c). */
+static const char *prof_text(int i)
+{
+    const char *t;
+    const Sym *y;
+    if (i >= 0 && i < T3.n) {
+        t = game_strvar((int)(T3.p - g_var) + i);
+        if (t && *t) return t;
+    }
+    t = bb_str((u16)cget(&T1, i));
+    y = NULL;
+    if (strcmp(t, "First name") == 0) y = symtab_find("NAME_FIRST");
+    else if (strcmp(t, "Last name") == 0) y = symtab_find("NAME_FAMILY");
+    if (y && y->is_data) { t = game_strvar(y->addr); return t ? t : ""; }
+    return bb_str((u16)cget(&T3, i));
+}
+
+/* STRCOPY(IGRP_TBL3[i]) of the PROFILE script: the cell is a pointer to a string in the original and the text goes to that
+ * string. The port stores the text as a handle in the cell; writing the bytes into the cell would overwrite the next cells
+ * (a 10 byte date covers the sign and patron rows). Returns 1 when addr is a cell of IGRP_TBL3. */
+int wingrp_strcopy(int addr, const char *src)
+{
+    int i = addr - (int)(T3.p - g_var);
+    if (T3.p == g_zero || i < 0 || i >= T3.n) return 0;
+    T3.p[i] = (s16)bb_str_temp(src);
+    return 1;
+}
+
 static void win_profile(int longname)                         /* WIDGRPROFILE / WIDGRLONGNAME */
 {
     int wx = cget(&GX, 0), wy = cget(&GY, 0), rows, i;
     loadscr_release();
     rows = rows_of(cget(&CNT, 0));
-    open_frame(wx, wy, 26, 18 * rows + 18, GAWA_NORMAL);
+    /* English DOS build (measured on a DOS screenshot): the frame is 29 columns wide (PROF_FREAM_XL 26 in the PC-98 source)
+     * and the value column is 11 columns from the label (PROF_NAIYO_XL 8), because the labels are 10 ASCII characters. */
+    open_frame(wx, wy, 29, 18 * rows + 18, GAWA_NORMAL);
     for (i = 0; i < rows; i++) {
         int lx = wx + 1, row = wy + 10 + 18 * i;
         text_or(lx * 8, row, bb_str((u16)cget(&T1, i)), TXT);
-        if (!longname) text_or((lx + 8) * 8, row, bb_str((u16)cget(&T3, i)), TXT);
+        if (!longname) text_or((lx + 11) * 8, row, prof_text(i), TXT);
         else {
             char b[12];
             snprintf(b, sizeof(b), "%5u", (unsigned)(u16)cget(&T3, i));
@@ -420,6 +502,8 @@ static void win_profile(int longname)                         /* WIDGRPROFILE / 
 }
 
 /* proportion: graph row frame, 64 pixel bar (value / 400), value "148.00" in a 6 column box */
+static u8 g_prop_ft[ROWS_MAX];        /* IGRP_TBL5[i] = 1 at open: the row is a length shown as feet and inches in imperial units */
+
 static void propr_draw(int wx, int wy, int n, int value)      /* WID_FRAME_P_PGRP + WID_FRAME_P_PPARA */
 {
     char b[16];
@@ -427,6 +511,10 @@ static void propr_draw(int wx, int wy, int n, int value)      /* WID_FRAME_P_PGR
     int lx = wx + 1, row = wy + 8 + 16 * n;
     gr_bar(wx, wy, n, value, 400, 14, 64);
     boxc(lx + 8, row, lx + 13, row + 15, COL_VALUE);
+    if (helpers_imperial() && n >= 0 && n < ROWS_MAX && g_prop_ft[n]) {     /* the value is inches * 100: 54.60 -> 4' 6" (DOS build) */
+        unsigned in = u / 100;
+        snprintf(b, sizeof(b), "%u' %2u\"", in / 12, in % 12);
+    } else
     snprintf(b, sizeof(b), "%3u.%02u", u / 100, u % 100);
     text_or((lx + 8) * 8, row, b, TXT);
 }
@@ -440,6 +528,11 @@ static void win_propr(int type, int handle)                   /* WIDGRPROPR */
     wx = cget(&GX, 0); wy = cget(&GY, 0);
     rows = rows_of(cget(&CNT, 0));
     open_frame(wx, wy, 24, 16 * rows + 16, GAWA_NORMAL);
+    {
+        const Sym *t5 = symtab_find("IGRP_TBL5");
+        for (i = 0; i < ROWS_MAX; i++)
+            g_prop_ft[i] = (t5 && t5->is_data && i < t5->size && g_var[t5->addr + i] == 1) ? 1 : 0;
+    }
     for (i = 0; i < rows; i++) {
         gr_row_frame(wx, wy, i, g_type);
         gr_name(wx, wy, i, bb_str((u16)cget(&T1, i)));
@@ -464,12 +557,14 @@ static void win_status(int type, int handle)                  /* WIDGR_STATUS / 
     wx = cget(&GX, 0); wy = cget(&GY, 0);
     open_frame(wx, wy, 20, 18 * 7 + 20, GAWA_NORMAL);
     for (i = 0; i < 7; i++) {
-        int lx = wx + 1, row = wy + 10 + 18 * i, v = cget(&T3, i), col = STS_TXT;
+        int lx = wx + 1, row = wy + 10 + 18 * i, v = cget(&T3, i), col = TXT;
         char b[12];
-        if (i >= 3) col = (v == 0) ? STS_OFF : STS_TXT;
+        /* English DOS build: every status line is drawn in the same bright text colour (the flag lines change their text,
+         * not their colour: STS_FLAG_OFF_C of the PC-98 source is not used), and the numbers are right aligned at column 19. */
+        (void)v;
         text_or(lx * 8, row, bb_str((u16)cget(&T1, i)), col);
-        if (i < 2)       { snprintf(b, sizeof(b), "%3u%%", (unsigned)(u16)v); text_or((lx + 10) * 8, row, b, STS_TXT); }
-        else if (i == 2) { snprintf(b, sizeof(b), "%4u", (unsigned)(u16)v);   text_or((lx + 9) * 8, row, b, STS_TXT); }
+        if (i < 2)       { snprintf(b, sizeof(b), "%3u%%", (unsigned)(u16)v); text_or((lx + 14) * 8, row, b, TXT); }
+        else if (i == 2) { snprintf(b, sizeof(b), "%4u", (unsigned)(u16)v);   text_or((lx + 13) * 8, row, b, TXT); }
     }
 }
 
@@ -570,6 +665,7 @@ void wingrp_init(void)
     memset(g_upd, 0, sizeof(g_upd));
     g_nback = 0; g_backup_on = 0; g_back_warned = 0; g_gaiji_warned = 0;
     if (!g_ok) plog("wingrp_init: IGRP_* cells INCOMPLETE");
+    strtabs_init();
     symtab_bind(TABLE);
 }
 

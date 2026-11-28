@@ -197,6 +197,10 @@ void savedata_file_name(int n, char *out)
 
 static char g_nm[4][SD_NAME_LEN];
 static int  g_nm_addr[2] = { -1, -1 };         /* word addresses of NAME_FIRST, NAME_FAMILY */
+/* S_HEALTH_CARE is a one word pointer to the 16 byte buffer HLSTR in the original (PARAMETR.ASM: S_HEALTH_CARE DW HLSTR),
+ * so STRCOPY(S_HEALTH_CARE) fills the buffer, not the word. Here the text lives in its own buffer, like the names. */
+static char g_health[SD_NAME_LEN];
+static int  g_health_addr = -1;
 
 static void resolve_names(void)
 {
@@ -205,6 +209,8 @@ static void resolve_names(void)
     a = symtab_find("NAME_FIRST"); b = symtab_find("NAME_FAMILY");
     g_nm_addr[0] = (a && a->is_data) ? a->addr : -2;
     g_nm_addr[1] = (b && b->is_data) ? b->addr : -2;
+    a = symtab_find("S_HEALTH_CARE");
+    g_health_addr = (a && a->is_data) ? a->addr : -2;
 }
 
 static char *name_buf(int addr)
@@ -212,6 +218,7 @@ static char *name_buf(int addr)
     resolve_names();
     if (addr >= 0 && addr == g_nm_addr[0]) return g_nm[0];
     if (addr >= 0 && addr == g_nm_addr[1]) return g_nm[2];
+    if (addr >= 0 && addr == g_health_addr) return g_health;
     return NULL;
 }
 
@@ -262,7 +269,6 @@ static void image_from_game(SaveImage *im)
 {
     int i, k;
     s16 *c;
-    char *p;
     memset(im, 0, sizeof(*im));
     for (i = 0; i < SD_TABLES; i++) {
         c = cells(BLOCK_FIRST[i], SD_TBL_LEN[i]);
@@ -294,7 +300,8 @@ static void image_from_game(SaveImage *im)
         if ((c = cells("ITEM_ATTR", SD_ITEMS)) != NULL) im->item[i].attr = c[i];
         get_item_texts(&im->item[i], 0, i);
     }
-    if ((c = cells("S_HEALTH_CARE", 8)) != NULL) { p = (char *)c; memcpy(im->health, p, SD_HEALTH_LEN); }
+    resolve_names();
+    memcpy(im->health, g_health, SD_HEALTH_LEN);
 }
 
 static void game_from_image(const SaveImage *im)
@@ -325,7 +332,9 @@ static void game_from_image(const SaveImage *im)
         if ((c = cells("ITEM_ATTR", SD_ITEMS)) != NULL) c[i] = im->item[i].attr;
         put_item_texts(&im->item[i], 0, i);
     }
-    if ((c = cells("S_HEALTH_CARE", 8)) != NULL) { memcpy((char *)c, im->health, SD_HEALTH_LEN); }
+    memset(g_health, 0, sizeof(g_health));
+    memcpy(g_health, im->health, SD_HEALTH_LEN);
+    g_health[SD_HEALTH_LEN - 1] = 0;
     items_publish_all();
 }
 

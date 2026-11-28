@@ -39,6 +39,7 @@ static int exit_cb(int arg1, int arg2, void *common)
 {
     (void)arg1; (void)arg2; (void)common;
     plog("exit callback fired (HOME/exit requested)");
+    log_flush();
     sceKernelExitGame();
     return 0;
 }
@@ -242,6 +243,7 @@ void plat_exit(void)
     plog("plat_exit: GU term, exit game");
     sceGuDisplay(GU_FALSE);
     sceGuTerm();
+    log_flush();
     sceKernelExitGame();
 }
 

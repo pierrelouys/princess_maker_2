@@ -4,7 +4,7 @@
  *
  * Keys: arrows = D-pad, Enter / Z / Space = CIRCLE (choose), X / Esc / Backspace = CROSS (cancel),
  *       Tab = START (skip), C = TRIANGLE, V = SQUARE, Q / E = L / R.
- *       F11 or Alt+Enter = full screen, F3 = switch 16:10 (as on the PSP) / 4:3 (as on a DOS monitor).
+ *       F1 = SELECT (debug menu in game). F11 or Alt+Enter = full screen.
  * Game controller: D-pad, B = CIRCLE, A = CROSS, Y = TRIANGLE, X = SQUARE, shoulders, Start, Back = SELECT.
  */
 #include "platform.h"
@@ -27,7 +27,7 @@ static SDL_AudioDeviceID   g_audio;
 
 static u32 g_kb, g_gp, g_edge;
 static Uint64 g_freq, g_base, g_start_us, g_last_frame_us, g_last_present_us;
-static int g_aspect43, g_full;
+static int g_full;
 static u32 g_pix[GFX_W * GFX_H];
 static char g_dd[512];
 
@@ -64,6 +64,7 @@ static u32 key_btn(SDL_Keycode k)
     case SDLK_ESCAPE:
     case SDLK_BACKSPACE: return PM2_BTN_CROSS;
     case SDLK_TAB:       return PM2_BTN_START;
+    case SDLK_F1:        return PM2_BTN_SELECT;     /* debug menu */
     case SDLK_c:         return PM2_BTN_TRIANGLE;
     case SDLK_v:         return PM2_BTN_SQUARE;
     case SDLK_q:         return PM2_BTN_LTRIGGER;
@@ -103,11 +104,6 @@ static void open_first_controller(void)
 
 /* ------------------------------------------------------------------ video */
 
-static void apply_aspect(void)
-{
-    SDL_RenderSetLogicalSize(g_ren, GFX_W, g_aspect43 ? 480 : GFX_H);
-}
-
 static void toggle_full(void)
 {
     g_full = !g_full;
@@ -142,7 +138,6 @@ static void pump(void)
             u32 b;
             if (e.key.repeat) break;
             if (k == SDLK_F11 || (k == SDLK_RETURN && (e.key.keysym.mod & KMOD_ALT))) { toggle_full(); break; }
-            if (k == SDLK_F3) { g_aspect43 = !g_aspect43; apply_aspect(); gfx_dirty = 1; break; }
             b = key_btn(k);
             g_kb |= b;
             g_edge |= b;
@@ -196,8 +191,10 @@ void plat_init(void)
     if (SDL_InitSubSystem(SDL_INIT_AUDIO) != 0) plog("plat_init: no audio: %s", SDL_GetError());
     if (SDL_InitSubSystem(SDL_INIT_GAMECONTROLLER) != 0) plog("plat_init: no game controller support: %s", SDL_GetError());
 
-    SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "linear");
-    g_win = SDL_CreateWindow("Princess Maker 2", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, 960, 600,
+    /* nearest + whole-number scale: the game is dithered 640x400 art; any filtering smears the dither (a 1.25x window with the
+     * linear filter turned every dither pair into a blend of three or four colours) */
+    SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "nearest");
+    g_win = SDL_CreateWindow("Princess Maker 2", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, GFX_W, GFX_H,   /* 1x at start-up */
                              SDL_WINDOW_SHOWN | SDL_WINDOW_RESIZABLE);
     if (!g_win) {
         plog("plat_init: SDL_CreateWindow failed: %s", SDL_GetError());
@@ -217,7 +214,8 @@ void plat_init(void)
         fprintf(stderr, "SDL_CreateTexture failed: %s\n", SDL_GetError());
         exit(1);
     }
-    apply_aspect();
+    SDL_RenderSetLogicalSize(g_ren, GFX_W, GFX_H);
+    SDL_RenderSetIntegerScale(g_ren, SDL_TRUE);
     open_first_controller();
 
     g_start_us = now_us();

@@ -115,6 +115,43 @@ Listed whether or not a wired script LOADs them by a literal name: a script that
 | `TEST03` | no reference | - | 23 | none |
 | `TEST99` | no reference | - | 7 | none |
 
+## Variable blockers: names a wired script uses that no definition covers
+
+The call scan above cannot see these: a script that reads or sets a variable nobody defined stops with "undefined symbol" / "bad definition" in `src/bb.c`. Names in IF conditions and assignments, minus PM2.EXE builtins and the `.NAME` definitions of the script and of the scripts loaded with it (`LOAD("A,B")`). Heuristic: names that are really calls or labels may show up; check each before porting.
+
+| Name | Script | Lines |
+|---|---|---|
+| `CHK_CLASS` | EECALC | 621, 622, 623, 624, 625, 626 |
+| `WIDVACA` | SCNVACAN | 270, 271, 273, 274, 276, 277 |
+| `LOADXX` | RUNNING | 65, 66, 67, 68, 69, 70 |
+| `MNSSET` | RPG003 | 672, 673, 674, 676, 682, 683 |
+| `MNSSET` | RPG001 | 445, 446, 447, 448, 449, 450 |
+| `MNSSET` | RPG002 | 373, 378, 382, 383, 384, 388 |
+| `MNSSET` | RPG000 | 461, 466, 471, 472, 473, 474 |
+| `TBLSET2` | MAINLOOP | 1136, 1137, 1138, 1139, 1140, 1141 |
+| `TBLSET4S` | KAIMONO | 71, 72, 73, 74, 75, 76 |
+| `TBLSET2S` | MAINLOOP | 1489, 1490, 1502, 1503, 1504 |
+| `ANMT001` | JOB000 | 362, 363, 369, 370 |
+| `ANMT001` | JOB001 | 427, 428, 434, 435 |
+| `ANMT001` | JOB002 | 448, 449, 455, 456 |
+| `ANMT001` | JOB003 | 438, 439, 445, 446 |
+| `ANMT001` | JOB004 | 457, 458, 464, 465 |
+| `ANMT001` | JOB005 | 466, 467, 473, 474 |
+| `ANMT001` | JOB008 | 469, 470, 476, 477 |
+| `ANMT001` | JOB009 | 487, 488, 493, 494 |
+| `ANMT001` | JOB010 | 515, 516, 522, 523 |
+| `ANMT001` | JOB012 | 499, 500, 506, 507 |
+| `FACEOPEN` | SSEV022 | 394, 395, 434, 435 |
+| `FILM0` | JOB000 | 391, 392, 399, 400 |
+| `FILM0` | JOB001 | 468, 469, 479, 480 |
+| `FILM2` | JOB001 | 470, 471, 481, 482 |
+| `TBLSET4` | MAINLOOP | 1420, 1421, 1422, 1423 |
+| `TBLSET3` | MAINLOOP | 1263, 1477, 1478 |
+| `ART` | TEST02 | 979 |
+| `PATRICIA` | TEST02 | 979 |
+
+Lines that define several variables at once (`.PXX.PYY`): 14 lines in 6 wired scripts. The interpreter must apply every definition of such a line, not only the first (fixed in `src/bb.c` 2026-11-27: the "already defined" flag was per line, so `PYY` of `.PXX.PYY` was never created). Scripts: EVNTBSIN, RPGCMP, RPGLOP, SSBATL, SSEV022, SSEV023.
+
 ## Calls not native yet, by sub-call (wired scripts, by raw count)
 
 0 of 19662 calls in the 253 wired scripts reach `bb_note_unimplemented` (or a primitive that is not bound). A partial primitive counts only in the cases its handler does not cover.
