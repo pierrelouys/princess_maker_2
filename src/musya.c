@@ -31,6 +31,7 @@
 #include "gfx.h"
 #include "loadscr.h"
 #include "platform.h"
+#include "pointer.h"
 #include "prims.h"
 #include "log.h"
 #include "symtab.h"
@@ -625,13 +626,119 @@ static void fade_finish(void)
     if (g_fade_on) { gfx_palette_set(g_pal_b); g_fade_on = 0; gfx_dirty = 1; }
 }
 
-/* WIDDIRSL read on the pad: steps and the camp button (BX 5) */
-static int read_dir(int *dx, int *dy)
+/* ---------------------------------------------------------------- WIDDIRSL (the direction buttons, KOSO4/WIDDIRSL.ASM)
+ *
+ * The five hexagon buttons of the right panel: 1 up, 2 down, 3 left, 4 right, 5 camp; 6..9 are the diagonals and light two
+ * buttons (BTN_DUAL). FXYAJI.PT1 holds ten records, 0..4 = off, 5..9 = on (PT_YAJI_PT: NUM = button - 1, + 5 when on, put at
+ * the origin of the record, BNK_YAJI = 13 is a bank of its own that nothing else touches). Followed: WIDDIRSL_PTLOAD / _OPEN /
+ * _CLOSE / _NOW_CLOSE / _RD, WIDMAIN, CHK_KEY_DIR, DIR_STEP, SLCTCHK, BTN_ON / _OFF / _DUAL, WIDOPEN; PICTUER.ASM PT_YAJI_LD,
+ * PT_YAJI_PT; the callers are MUSYAE function 5 / 6 (MAP_RPG_MODE / MAP_NORMAL_MODE) and MAP_MOVE_MOUSE (WIDDIRSL_RD).
+ * Deviations: (1) the hit test of the mouse uses the rectangle of the drawn button (the table WIDDIMX / WIDDIMY of the source is in
+ * the units of MSCMV2, which are not known here; it agrees with the drawn camp button and is 8 / 27 px off for the others);
+ * (2) camp is only the camp hexagon pressed with the cursor: WIDDIRSL_OPEN calls KEYHLT(0), which forces the key buttons KYONL /
+ * KYONR off (VPCKEYHLT), so CHK_KEY_DIR_CAMP never fires in the walking part. The mouse buttons are CIRCLE / CROSS here, so a held
+ * button with the cursor shown is a mouse press; with the cursor hidden it does nothing;
+ * (3) the cursor area (MUSAREA 512..639) is not enforced. */
+enum { YAJI_N = 5, YAJI_CAMP = 5 };
+static Bank g_yaji;
+static int g_yaji_ok, g_ds_open, g_ds_now;
+
+static void yaji_load(void)                                      /* PT_YAJI_LD */
+{
+    u32 n = 0;
+    u8 *d;
+    if (g_yaji_ok) return;
+    memset(&g_yaji, 0, sizeof g_yaji);
+    d = fs_read("FXYAJI.PT1", &n);
+    if (!d) { plog("musya: FXYAJI.PT1 not found"); return; }
+    if (bank_append(&g_yaji, d, n) == 0) g_yaji_ok = 1;
+    free(d);
+}
+
+static const Pat *yaji_pat(int cx, int on)
+{
+    int i = cx - 1 + (on ? 5 : 0);
+    if (!g_yaji_ok || cx < 1 || cx > YAJI_N || i >= g_yaji.npat) return NULL;
+    return g_yaji.pat[i].pix ? &g_yaji.pat[i] : NULL;
+}
+
+static void yaji_pt(int cx, int on)                              /* PT_YAJI_PT / XPT_YAJI_PT */
+{
+    const Pat *p = yaji_pat(cx, on);
+    if (p) { gfx_put(p, p->xb * 8, p->y, 0); gfx_dirty = 1; }
+}
+
+static void btn_set(int n, int on)                               /* BTN_ON / BTN_OFF / BTN_DUAL */
+{
+    if (n <= 0) return;
+    if (n < 6) { yaji_pt(n, on); return; }
+    yaji_pt((n == 7 || n == 9) ? 4 : 3, on);                     /* 6, 8 left; 7, 9 right */
+    yaji_pt((n == 8 || n == 9) ? 2 : 1, on);                     /* 6, 7 up; 8, 9 down */
+}
+
+static void dirsl_open(void)                                     /* WIDDIRSL_OPEN / WIDOPEN */
+{
+    int i;
+    yaji_load();
+    for (;;) {                                                   /* wait until the key buttons and arrows are released */
+        if (!(plat_buttons() & (PM2_BTN_CIRCLE | PM2_BTN_CROSS | PM2_BTN_UP | PM2_BTN_DOWN | PM2_BTN_LEFT | PM2_BTN_RIGHT))) break;
+        plat_frame();
+    }
+    pointer_show(0);                                             /* MUSDSP; the cursor starts with the first motion */
+    (void)pointer_moved(NULL, NULL);
+    g_ds_now = 0;
+    for (i = 1; i <= YAJI_N; i++) yaji_pt(i, 0);
+    g_ds_open = 1;
+}
+
+static void dirsl_close(void)                                    /* WIDDIRSL_CLOSE */
+{
+    if (pointer_visible()) pointer_show(0);                      /* MSCSTP */
+    if (g_ds_now != YAJI_CAMP) btn_set(g_ds_now, 0);
+    g_ds_open = 0;
+}
+
+void musya_dirsl_now_close(void)                                 /* WIDDIRSL_NOW_CLOSE (text pause, select windows) */
+{
+    if (g_ds_open) dirsl_close();
+}
+
+/* WIDDIRSL_RD: returns the button number (BX), steps in *dx, *dy (CX, DX). */
+static int dirsl_read(int *dx, int *dy)
 {
     u32 b = plat_buttons();
-    *dx = ((b & PM2_BTN_RIGHT) ? 1 : 0) - ((b & PM2_BTN_LEFT) ? 1 : 0);
-    *dy = ((b & PM2_BTN_DOWN) ? 1 : 0) - ((b & PM2_BTN_UP) ? 1 : 0);
-    return (b & PM2_BTN_TRIANGLE) ? 5 : 0;
+    int kx = ((b & PM2_BTN_RIGHT) ? 1 : 0) - ((b & PM2_BTN_LEFT) ? 1 : 0);
+    int ky = ((b & PM2_BTN_DOWN) ? 1 : 0) - ((b & PM2_BTN_UP) ? 1 : 0);
+    int sel = 0, i, mx, my, moved;
+    *dx = *dy = 0;
+
+    moved = pointer_moved(&mx, &my);
+    if (!kx && !ky && pointer_visible() && (b & (PM2_BTN_CIRCLE | PM2_BTN_CROSS))) {
+        /* mouse path, button held: SLCTCHK on the cursor, DIR_STEP */
+        for (i = 1; i <= YAJI_N; i++) {
+            const Pat *p = yaji_pat(i, 0);
+            if (p && mx >= p->xb * 8 && mx < p->xb * 8 + p->wb * 8 && my >= p->y && my < p->y + p->h) { sel = i; break; }
+        }
+        if (sel == 1) *dy = -1; else if (sel == 2) *dy = 1; else if (sel == 3) *dx = -1; else if (sel == 4) *dx = 1;
+        if (sel != g_ds_now) {
+            btn_set(g_ds_now, 0); btn_set(sel, 1); g_ds_now = sel;
+            if (sel == YAJI_CAMP) pointer_show(0);               /* WIDMAIN_CAMP */
+        }
+        return sel;
+    }
+    /* keyboard path: CHK_KEY_DIR */
+    if (kx && ky) sel = ky < 0 ? (kx < 0 ? 6 : 7) : (kx < 0 ? 8 : 9);
+    else if (ky) sel = ky < 0 ? 1 : 2;
+    else if (kx) sel = kx < 0 ? 3 : 4;
+    *dx = kx; *dy = ky;
+    if (sel) {
+        if (pointer_visible()) pointer_show(0);                  /* WIDMAIN_KEYBORD: MSCSTP */
+        if (sel != g_ds_now) { btn_set(g_ds_now, 0); btn_set(sel, 1); g_ds_now = sel; }
+        return sel;
+    }
+    if (moved && !pointer_visible()) pointer_show(1);            /* WIDMAIN_5: MSCSRT on mouse motion */
+    if (g_ds_now) { btn_set(g_ds_now, 0); g_ds_now = 0; }        /* nothing held: BTN_OFF */
+    return 0;
 }
 
 /* CHK_EVENT50N: the pick-up on the way, every 80 steps; 6 % at feeling 150, 10 % at 400 */
@@ -660,7 +767,7 @@ static int map_move(void)
             if (chk_event50()) { status = 4; break; }
         }
         for (;;) {                                               /* MAP_MOVE_MOUSE: read until the step timer ends */
-            btn = read_dir(&dx, &dy);
+            btn = dirsl_read(&dx, &dy);
             if (btn == 5) { status = 3; goto out; }
             W.orig_dx = dx; W.orig_dy = dy;
             W.dir_x += dx; W.dir_y += dy;
@@ -1247,8 +1354,8 @@ static void p_WWMUSYA(void)
         view_redraw((s16)R_DI == 2 ? 2 : 1);
         R_AX = 0;
         break;
-    case 6: break;                                               /* MUSYA_MODE_RPG: opens the arrow window (WIDDIRSL), the pad needs none */
-    case 7: break;                                               /* MUSYA_MODE_NORMAL */
+    case 6: dirsl_open(); break;                                 /* MUSYA_MODE_RPG: MAP_RPG_MODE = WIDDIRSL_OPEN */
+    case 7: dirsl_close(); break;                                /* MUSYA_MODE_NORMAL: MAP_NORMAL_MODE = WIDDIRSL_CLOSE */
     case 8: view_redraw((s16)R_BX == 2 ? 2 : 1); break;          /* MUSYA_REDRAW */
     case 9: load_banks(); break;                                 /* MUSYA_RELOAD: after a battle the banks are read again */
     case 10:                                                     /* MUSYA_MAPSET */
@@ -1258,8 +1365,8 @@ static void p_WWMUSYA(void)
     case 12: M.girl_dir = (s16)R_BX & 3; break;                  /* MUSYA_GIRLDIR */
     case 13: map_shift((s16)R_BX, (s16)R_CX, (s16)R_DX, (s16)R_SI, (s16)R_DI); break;     /* MUSYA_MAPSHIFT */
     case 14: map_camp((s16)R_BX); break;                         /* MUSYA_CAMP */
-    case 15: R_BX = (s16)prims_select(); break;                  /* MUSYA_SLCT: the RPG select window is the SLCT window here */
-    case 16: break;                                              /* MUSYA_AFTERCAMPLD: reloads the pad window patterns */
+    case 15: musya_dirsl_now_close(); R_BX = (s16)prims_select(); break;                  /* MUSYA_SLCT: the RPG select window is the SLCT window here */
+    case 16: yaji_load(); break;                                 /* MUSYA_AFTERCAMPLD: WIDDIRSL_PTLOAD = PT_YAJI_LD */
     case 17:                                                     /* MUSYA_STATUS */
         R_AX = M.type;
         R_BX = M.loc_x + M.girl_x;
@@ -1294,6 +1401,8 @@ static const PrimEntry TABLE[] = {
 void musya_init(void)
 {
     free_all();
+    if (g_yaji_ok) { bank_clear(&g_yaji); g_yaji_ok = 0; }
+    g_ds_open = g_ds_now = 0;
     memset(&M, 0, sizeof M);
     M.time_day = M.time_night = 60 * 4;
     M.falls_len = 1;

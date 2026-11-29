@@ -1,6 +1,6 @@
 # pm2 - port of Princess Maker 2 (DOS, English)
 
-WORK IN PROGRESS. The PSP build before the split into `src/`, `psp/` and `sdl/` was built and run on a PSP; the split itself and the whole generic (SDL) target are written but not yet compiled (see `docs/wip-status.md`).
+WORK IN PROGRESS. The PSP build before the split into `src/` and `psp/` was built and run on a PSP; the split itself and the whole generic (SDL) target are written but not yet compiled (see `docs/wip-status.md`).
 `docs/recompile-indicator.md` shows how much of the whole game has been recompiled so far.
 
 What this is: a native port. It is not an emulator and not a machine-code recompilation. The original Princess BASIC
@@ -17,7 +17,7 @@ Two targets share one core (`src/`):
 
 | target | what | where | result |
 |---|---|---|---|
-| generic | multiplatform SDL2 target: Windows 10 first, Android and others later | `sdl/`, `CMakeLists.txt` | `pm2.exe` + `SDL2.dll` |
+| generic | multiplatform SDL2 target: Windows 10 first, Android and others later | `src/` (generic code, `platform_sdl.c`), `CMakeLists.txt` | `pm2.exe` + `SDL2.dll` |
 | PSP | the specific, optimized target (native PSP) | `psp/` | `EBOOT.PBP` |
 
 PSP-only code is behind `#ifdef PSP` or lives in `psp/`.

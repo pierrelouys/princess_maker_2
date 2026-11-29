@@ -3,7 +3,7 @@
 **64.9% of the game recompiled**
 
 - Scripts: **98.4%** of 19,992 primitive calls in 258 scripts run natively
-- Native source: **31.4%** of 87,272 lines in 170 PC-9801 assembly files ported
+- Native source: **31.5%** of 87,272 lines in 170 PC-9801 assembly files ported
 
 Headline = average of the two. Full counts 1, partial counts 0.5, missing 0. Static analysis of the source tree (`tools/recompile_indicator.py`); nothing is compiled or run by the indicator.
 
@@ -289,7 +289,7 @@ Biggest gaps by call count in ALL scripts (most of these scripts are not wired y
 | PM2/KOSO10 | 6 | 2,398 | 32.2% |
 | PM2/KOSO11 | 11 | 5,492 | 29.7% |
 | PM2/KOSO12 | 13 | 4,891 | 0.0% |
-| PM2/KOSO2 | 63 | 24,469 | 2.4% |
+| PM2/KOSO2 | 63 | 24,469 | 2.7% |
 | PM2/KOSO3 | 10 | 3,905 | 0.0% |
 | PM2/KOSO4 | 20 | 16,903 | 58.2% |
 | PM2/KOSO5 | 2 | 125 | 31.2% |
@@ -316,6 +316,7 @@ Files counted as ported (from `tools/port-map.csv`):
 | PM2/KOSO11/MAINLP.ASM | 269 | partial | prims.c | DSKTOOL child: 1 101 102 201 202 203 |
 | PM2/KOSO11/WIDCMND.ASM | 454 | partial | prims.c | command window without mouse |
 | PM2/KOSO11/WIDDATSL.ASM | 1,268 | full | dsksel.c | data select window of DSKTOOL (PARC(2,2..9)): open close item set / show header select print side menu lines; pad instead of mouse, gold frame from wingrp.c with corner ornaments (set 12) |
+| PM2/KOSO2/GRPACS.ASM | 69 | full | prims.c | GRPSRT / GRPEND / GRPCLS only pick VGA or PC-98 VRAM by machine type; on the one native screen GRPCLS is p_GRPCLS (flush windows |
 | PM2/KOSO2/OVLAP.ASM | 386 | full | vvram.c | 16-step dissolve mask rotation |
 | PM2/KOSO2/RANDAM.ASM | 195 | full | game.c | same scaling; shuffled bag instead of QRDGET |
 | PM2/KOSO4/PICTUER.ASM | 2,775 | partial | prims.c | pattern banks and put; girl face names |

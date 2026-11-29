@@ -4,8 +4,8 @@
 - `src/`      shared core. Talks to the machine only through `src/platform.h` (video, input, timing, audio, folder
               listing) and `src/log.h`.
 - `psp/`      native PSP: `Makefile`, `src/platform_psp.c`, `src/log_psp.c`.
-- `sdl/`      generic SDL2 backend: `platform_sdl.c`, `log_sdl.c`. Built by `../CMakeLists.txt`.
-- `build.sh`, `build.bat`, `cmake/mingw-w64-x86_64.cmake`: build scripts.
+- `src/`      the generic target is the shared code plus its SDL2 backend `platform_sdl.c`, `log_sdl.c` (no own folder: only the PSP is a separate platform). Built by `../CMakeLists.txt`.
+- `build.sh`, `build.bat`, `cmake/mingw-w64-x86_64.cmake`, `cmake/wasi.cmake`: build scripts (`./build.sh web`: browser target, see `web/README.md`).
 
 PSP-only code inside shared files is under `#ifdef PSP` (defined by `psp/Makefile`, and by `common.h` when the
 compiler defines `__PSP__`). SDL-only code is under `PM2_SDL` (defined by CMake); today that is the
@@ -16,7 +16,7 @@ compiler defines `__PSP__`). SDL-only code is under `PM2_SDL` (defined by CMake)
   playtest on a PC.
 - PSP: the specific, optimized target. It may use hardware that the generic one does not have (GU, sceSasCore, ...).
 - Game behaviour lives in `src/` and must be identical on both. Only what depends on speed or hardware (video output,
-  audio mixing, input, memory, timing source) may differ, behind `src/platform.h` or in `psp/` and `sdl/`.
+  audio mixing, input, memory, timing source) may differ, behind `src/platform.h` or in `psp/`.
 - The core is a native engine that runs the original scripts; it is not an emulator or a machine-code recompilation (see
   `README.md`).
 

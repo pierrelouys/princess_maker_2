@@ -10,8 +10,9 @@
  * consecutive glyphs (four 16 px glyphs = one 64 px label). Every run of codes in the 258 English scripts renders as
  * whole words with this indexing (tools/gaijicheck.py renders them).
  *
- * The table lies 0x1264 bytes before the 8x8 ASCII table that font_load() finds (file offset 0x1D760 in the English
- * PM2.EXE of 157,308 bytes). The position is found from the ASCII table and then checked with a hash of the whole table, so
+ * The table lies 0x1268 bytes before the 8x8 ASCII table that font_load() finds (file offset 0x1D75C in the English
+ * PM2.EXE of 157,308 bytes; it was 0x1264 / 0x1D760 until 2026-11-29: that read every glyph 2 rows late, which cut off the
+ * top two rows of the first line of the two-line labels and added the top of the next glyph under every glyph). The position is found from the ASCII table and then checked with a hash of the whole table, so
  * another build of the executable simply gets no gaiji instead of garbage.
  */
 #include "gaiji.h"
@@ -19,8 +20,8 @@
 #include "log.h"
 
 #define TABLE_BYTES   (GAIJI_COUNT * 32)
-#define BELOW_ASCII   0x1264u
-#define TABLE_FNV     0xD4393E9Bu
+#define BELOW_ASCII   0x1268u
+#define TABLE_FNV     0xFA12319Bu
 
 static u8  g_tab[TABLE_BYTES];
 static int g_ok;

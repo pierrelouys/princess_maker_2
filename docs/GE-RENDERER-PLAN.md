@@ -75,7 +75,7 @@ by step 2 and step 8: the RGBA4444 to CLUT16 cast (documented as possible, not t
 
 ## Step 0 result (audit of CPU pixel access)
 
-- **`gfx_fb`**: used outside `gfx.c` only by `sdl/platform_sdl.c` and `psp/src/platform_psp.c`. No game module touches pixel
+- **`gfx_fb`**: used outside `gfx.c` only by `src/platform_sdl.c` and `psp/src/platform_psp.c`. No game module touches pixel
   memory, so the seam already existed. `gfx_fb` now lives in the CPU backend (`gfx_cpu.h`, SDL only).
 - **`gfx_get` (18 call sites)** are all "save the area under a window, `gfx_put` it back" (schedule, ivent, wingrp, prims,
   dsksel, itemwin, anime, PTGT) except two, to be handled in step 7:

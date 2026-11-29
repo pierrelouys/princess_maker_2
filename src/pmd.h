@@ -19,6 +19,9 @@ void pmd_play(int n);         /* PLAY(n): 1..31 song, 1001..1007 jingle; no-op i
 void pmd_stop(void);          /* MUSIC(1) */
 void pmd_fade(void);          /* MUSIC(2): fade out, then stop */
 void pmd_effect(int n);       /* MUSIC(6,n): sound effect n of PM2EFC.EFC, mixed over the song */
+void pmd_effect_external(int on);   /* SAS backend: effects are mixed by the caller through pmd_effect_add() */
+int  pmd_effect_busy(void);         /* an effect is sounding or queued (external mode) */
+void pmd_effect_add(s16 *io, int frames);  /* add the effect part to a stereo s16 buffer at PMD_RATE */
 int  pmd_playing(void);       /* a track is sounding (a fade still counts) */
 int  pmd_enabled(void);       /* the audio thread is running */
 

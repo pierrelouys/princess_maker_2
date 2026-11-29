@@ -1,7 +1,7 @@
 /* platform.h - what the game core needs from the machine: video output, input, timing, audio output, folder
  * listing. Implemented once per target:
  *   psp/src/platform_psp.c   native PSP (GU, sceCtrl, sceAudio)
- *   sdl/platform_sdl.c       generic target (SDL2: Windows 10 first, Android and others later)
+ *   src/platform_sdl.c      generic target (SDL2: Windows 10 first, Android and others later)
  */
 #ifndef PM2_PLATFORM_H
 #define PM2_PLATFORM_H

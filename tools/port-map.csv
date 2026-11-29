@@ -79,3 +79,4 @@ asm,PM2/KOSO7/VIEWMAP.ASM,musya.c,full,"map / attribute / bank load, view tables
 prim,WWMUSYA,musya.c,full,"functions 1..24 (4 effects, 14 camp, 19 map edits, 20 syugo star store); musya.c, bound from game_init; not verified in the game"
 asm,PM2/KOSO6/PARADISK.ASM,savedata.c,full,"save / load / check of the data slots (FFDISK 1..3): the PM2/ver1.02 file read and written byte for byte; checked on 8 real DOS saves (decode, encode, and load into the script variables and save again: identical)"
 prim,TXCLR,prims.c,full,WID_TEXT_CLR -> TKTCLR: clear the text area and home the cursor (same as @C)
+asm,PM2/KOSO2/GRPACS.ASM,prims.c,full,GRPSRT / GRPEND / GRPCLS only pick VGA or PC-98 VRAM by machine type; on the one native screen GRPCLS is p_GRPCLS (flush windows, gfx_clear(0)); GRPSRT / GRPEND need no mode switch

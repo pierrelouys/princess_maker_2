@@ -1,4 +1,4 @@
-/* sas.c - General MIDI music on sceSasCore. See sas.h.
+/* sas.c - General MIDI music on sceSasCore. See gm.h.
  *
  * Sources: the PSP documents (SAS Overview, libsas Overview / Reference, PHD_PBD_Format) and the SDK's pspsascore.h
  * and sascore sample. What they define is used as written:
@@ -17,25 +17,14 @@
  * height is read back with __sceSasGetEnvelopeHeight after two grains, and the height gained per grain per rate unit
  * gives the rate for any wanted time. Nothing about the envelope is computed on the CPU.
  */
-#include "sas.h"
+#include "gm.h"
 #include "mmd.h"
 #include "fs.h"
 #include "log.h"
 #include "perf.h"
 #include "platform.h"
-
-#ifndef PSP
-
-int  sas_available(void) { return 0; }
-int  sas_open(void)      { return -1; }
-void sas_close(void)     { }
-int  sas_enabled(void)   { return 0; }
-void sas_play(int n)     { (void)n; }
-void sas_stop(void)      { }
-void sas_fade(void)      { }
-int  sas_playing(void)   { return 0; }
-
-#else /* PSP */
+#include "pmd.h"
+#include "settings.h"
 
 #include <math.h>
 #include <malloc.h>
@@ -50,7 +39,7 @@ int  sas_playing(void)   { return 0; }
 #define GRAIN       PSP_SAS_GRAIN_SIZE
 #define NVOICES     PSP_SAS_VOICES_MAX
 #define MAX_LAYERS  4                   /* tones one note may start */
-#define MASTER      0.35f               /* headroom for many voices */
+#define MASTER      0.50f               /* headroom for many voices (0.35 peaked at 5k..17k of 32767 in the log; no clipping seen) */
 /* MUSIC(2): the same fade as the FM driver (pmd.c, PMDL.COM 0x9D5..0x9E0 / 0xCF6 / 0x1318, DMUSIC.ASM FO_SPEED): fade value f
  * (0..255) scales the volume by (256 - f) / 256, FO_SPEED is added every 1 / FO_STEP_HZ s, the song stops when f overflows:
  * 85 steps, about 12 s. It was a flat 1.5 s ramp, so the music ended about 10 s early. Here f scales the output volume. */
@@ -58,8 +47,8 @@ int  sas_playing(void)   { return 0; }
 #define FO_STEP_HZ  7.0f
 #define STOP_MS     20                  /* release time when everything is cut */
 #define THREAD_PRIO 0x11
-#define BANK_PHD    "PM2GM.PHD"
-#define BANK_PBD    "PM2GM.PBD"
+#define BANK_PHD    (g_set.bank ? "PM2GM2.PHD" : "PM2GM.PHD")     /* Settings > Bank */
+#define BANK_PBD    (g_set.bank ? "PM2GM2.PBD" : "PM2GM.PBD")
 #define MAX_BEND_ST 24
 #define REV_TYPE    PSP_SAS_EFFECT_TYPE_HALL
 #define REV_EVOL    PSP_SAS_VOLUME_MAX  /* effect output level */
@@ -74,6 +63,7 @@ typedef struct { u16 lo, hi, vag, vol; u8 pan, center; s8 cdet; u16 att, dec, re
 
 static u8   *g_phd;
 static u8   *g_pbd;
+static int   g_bank_id;                                /* g_set.bank the loaded bank came from */
 static Vag  *g_vag;
 static Tone *g_tone;
 static u32   g_nvag, g_ntone, g_pbd_size;
@@ -86,7 +76,8 @@ static int bank_load(void)
 {
     u32 n = 0, m = 0, i, po, to, vo, dr;
     u8 *f, *b;
-    if (g_pbd) return 0;
+    if (g_pbd && g_bank_id == g_set.bank) return 0;
+    if (g_pbd) { free(g_vag); free(g_tone); free(g_pbd); g_vag = NULL; g_tone = NULL; g_pbd = NULL; }   /* other bank chosen in Settings (the thread is stopped: gm_close) */
     f = fs_read_loose(BANK_PHD, &n);
     if (!f) { plog("sas: %s not found", BANK_PHD); return -1; }
     b = fs_read_loose(BANK_PBD, &m);
@@ -123,6 +114,7 @@ static int bank_load(void)
     g_drum_off = dr + 8;
     memcpy(g_pbd, b, m);
     g_pbd_size = m;
+    g_bank_id = g_set.bank;
     free(b);
     g_phd = f;
     sceKernelDcacheWritebackInvalidateAll();
@@ -158,6 +150,9 @@ static int rate_for_ms(int ms)
 {
     double grains = (double)(ms < 1 ? 1 : ms) * PSP_SAS_SAMPLE_RATE / 1000.0 / GRAIN;
     double r = ((double)PSP_SAS_ENVELOPE_HEIGHT_MAX / grains) / g_rate_k;
+    /* Merlin bank only (as pm2_20261128 RQC23HK): no rate above RATE_CAP, one grain already crosses the whole range at this rate
+     * (8000000 * 256 > 0x40000000); the TimGM6mb bank keeps the old limit PSP_SAS_ENVELOPE_FREQ_MAX. */
+    if (g_set.bank) return r < 1.0 ? 1 : (r > 8000000.0 ? 8000000 : (int)r);
     return r < 1.0 ? 1 : (r > (double)PSP_SAS_ENVELOPE_FREQ_MAX ? PSP_SAS_ENVELOPE_FREQ_MAX : (int)r);
 }
 
@@ -217,6 +212,18 @@ static Voice g_vo[NVOICES];
 static Chan  g_ch[16];
 static u32   g_tick;
 
+/* Self-measurement (no recording needed): every SAS call's return value is checked here (the first errors of each call are logged
+ * with the call name and code), and the thread measures its own output (see audio_thread: peak, clipped samples, zero-crossing
+ * rate = noisiness, active voices, notes dropped because every voice was held). */
+static u32 g_err_n[16], g_dropped, g_notes, g_steals, g_folds;
+static int chk(int slot, const char *what, int r)
+{
+    if (r < 0) {
+        if (g_err_n[slot]++ < 8) plog("sas: %s returned 0x%08X", what, (unsigned)r);
+    }
+    return r;
+}
+
 static void chan_reset(Chan *c)
 {
     c->prog = 0; c->vol = 100; c->expr = 127; c->pan = 64; c->sus = 0; c->rev = REV_DEFAULT; c->rpn_hi = c->rpn_lo = 127; c->range = 2; c->bend = 8192;
@@ -247,22 +254,25 @@ static int pitch_of(const Voice *v)
     float bend = (float)(g_ch[v->ch].bend - 8192) / 8192.0f * (float)g_ch[v->ch].range;
     float st = (float)((int)v->note - (int)t->center) - (float)t->cdet / 100.0f + bend;
     float p = 4096.0f * (float)g_vag[t->vag].fs / (float)PSP_SAS_SAMPLE_RATE * exp2f(st / 12.0f);
-    return p < (float)PSP_SAS_PITCH_MIN ? PSP_SAS_PITCH_MIN : (p > (float)PSP_SAS_PITCH_MAX ? PSP_SAS_PITCH_MAX : (int)p);
+    /* SAS cannot play above PSP_SAS_PITCH_MAX (4x): the wide single zones (e.g. tone 237, keys 12..119) ran out at about key 96 and
+     * those notes came out flat. Deviation: such a note is folded down whole octaves, so it keeps its pitch class. */
+    while (p > (float)PSP_SAS_PITCH_MAX) { p *= 0.5f; g_folds++; }
+    return p < (float)PSP_SAS_PITCH_MIN ? PSP_SAS_PITCH_MIN : (int)p;
 }
 
 static void voice_update(int i)
 {
     int l, r, sl, sr;
     vol_of(&g_vo[i], &l, &r, &sl, &sr);
-    __sceSasSetVolume(&g_core, i, l, r, sl, sr);
-    __sceSasSetPitch(&g_core, i, pitch_of(&g_vo[i]));
+    chk(1, "SetVolume", __sceSasSetVolume(&g_core, i, l, r, sl, sr));
+    chk(2, "SetPitch", __sceSasSetPitch(&g_core, i, pitch_of(&g_vo[i])));
 }
 
 static void voice_off(int i, int ms)
 {
     if (!g_vo[i].busy || g_vo[i].off) return;
-    if (ms > 0) __sceSasSetADSR(&g_core, i, PSP_SAS_ADSR_RELEASE, 0, 0, 0, rate_for_ms(ms));
-    __sceSasSetKeyOff(&g_core, i);
+    if (ms > 0) chk(4, "SetADSR(release)", __sceSasSetADSR(&g_core, i, PSP_SAS_ADSR_RELEASE, 0, 0, 0, rate_for_ms(ms)));
+    chk(3, "SetKeyOff", __sceSasSetKeyOff(&g_core, i));
     g_vo[i].off = 1;
     g_vo[i].held = 0;
 }
@@ -273,7 +283,11 @@ static int voice_alloc(void)
     u32 bage = 0xFFFFFFFFu;
     for (i = 0; i < NVOICES; i++) if (!g_vo[i].busy) return i;
     for (i = 0; i < NVOICES; i++) if (g_vo[i].off && g_vo[i].age < bage) { bage = g_vo[i].age; best = i; }
-    return best;                                    /* -1: every voice is held, the new note is dropped */
+    if (best < 0) {                                 /* every voice still sounds: steal the oldest instead of dropping the new note */
+        for (i = 0; i < NVOICES; i++) if (g_vo[i].age < bage) { bage = g_vo[i].age; best = i; }
+        if (best >= 0) g_steals++;
+    }
+    return best;
 }
 
 static int voice_start(int i, int ch, int note, int vel, int ti)
@@ -281,18 +295,19 @@ static int voice_start(int i, int ch, int note, int vel, int ti)
     const Tone *t = &g_tone[ti];
     const Vag *vg = &g_vag[t->vag];
     int dec_rate, sl;
-    if (__sceSasSetVoice(&g_core, i, g_pbd + vg->off, (int)vg->size, (int)vg->loop) < 0) return -1;
+    if (chk(5, "SetVoice", __sceSasSetVoice(&g_core, i, g_pbd + vg->off, (int)vg->size, (int)vg->loop)) < 0) return -1;
     g_vo[i].busy = 1; g_vo[i].off = 0; g_vo[i].held = 0; g_vo[i].ch = (u8)ch; g_vo[i].note = (u8)note; g_vo[i].vel = (u8)vel;
     g_vo[i].tone = (u16)ti; g_vo[i].age = ++g_tick;
     /* envelope, all on SAS: attack linear up, decay linear down to the sustain level, sustain holds (rate 0), release linear down */
-    __sceSasSetADSRmode(&g_core, i, PSP_SAS_ADSR_EVERYTHING, PSP_SAS_ADSR_CURVE_MODE_LINEAR_INCREASE, PSP_SAS_ADSR_CURVE_MODE_LINEAR_DECREASE,
-                        PSP_SAS_ADSR_CURVE_MODE_LINEAR_DECREASE, PSP_SAS_ADSR_CURVE_MODE_LINEAR_DECREASE);
-    if (t->sus >= 1000 || t->dec == 0) { dec_rate = PSP_SAS_ENVELOPE_FREQ_MAX; sl = PSP_SAS_ENVELOPE_HEIGHT_MAX; }
+    chk(6, "SetADSRmode", __sceSasSetADSRmode(&g_core, i, PSP_SAS_ADSR_EVERYTHING, PSP_SAS_ADSR_CURVE_MODE_LINEAR_INCREASE, PSP_SAS_ADSR_CURVE_MODE_LINEAR_DECREASE,
+                        PSP_SAS_ADSR_CURVE_MODE_LINEAR_DECREASE, PSP_SAS_ADSR_CURVE_MODE_LINEAR_DECREASE));
+    if (t->sus >= 1000 || t->dec == 0) { dec_rate = g_set.bank ? 1024 : PSP_SAS_ENVELOPE_FREQ_MAX; sl = PSP_SAS_ENVELOPE_HEIGHT_MAX; }   /* 1024: Merlin bank, a tiny step, never an overflow (RQC23HK) */
     else { dec_rate = rate_for_ms((int)((long)t->dec * 1000 / (1000 - t->sus))); sl = (int)((double)t->sus / 1000.0 * PSP_SAS_ENVELOPE_HEIGHT_MAX); }
-    __sceSasSetADSR(&g_core, i, PSP_SAS_ADSR_EVERYTHING, t->att <= 2 ? PSP_SAS_ENVELOPE_FREQ_MAX : rate_for_ms(t->att), dec_rate, 0, rate_for_ms(t->rel));
-    __sceSasSetSL(&g_core, i, sl);
+    chk(7, "SetADSR", __sceSasSetADSR(&g_core, i, PSP_SAS_ADSR_EVERYTHING, (t->att <= 2 && !g_set.bank) ? PSP_SAS_ENVELOPE_FREQ_MAX : rate_for_ms(t->att), dec_rate, 0, rate_for_ms(t->rel)));
+    if (g_notes++ < 12) plog("sas: note ch%d key%d vel%d tone%d vag%d fs%u pitch=0x%X att=%dms dec=%dms sus=%d rel=%dms rates a=%d d=%d r=%d", ch, note, vel, ti, (int)t->vag, (unsigned)vg->fs, pitch_of(&g_vo[i]), (int)t->att, (int)t->dec, (int)t->sus, (int)t->rel, (t->att <= 2 && !g_set.bank) ? PSP_SAS_ENVELOPE_FREQ_MAX : rate_for_ms(t->att), dec_rate, rate_for_ms(t->rel));
+    chk(8, "SetSL", __sceSasSetSL(&g_core, i, sl));
     voice_update(i);
-    __sceSasSetKeyOn(&g_core, i);
+    chk(9, "SetKeyOn", __sceSasSetKeyOn(&g_core, i));
     return 0;
 }
 
@@ -325,7 +340,7 @@ static void ev_note_on(int ch, int note, int vel)
     if (ch != 9) { int i; for (i = 0; i < NVOICES; i++) if (g_vo[i].busy && !g_vo[i].off && g_vo[i].ch == ch && g_vo[i].note == note) voice_off(i, 5); }
     for (k = 0; k < n; k++) {
         int v = voice_alloc();
-        if (v < 0) break;
+        if (v < 0) { g_dropped++; break; }
         voice_start(v, ch, note, vel, idx[k]);
     }
 }
@@ -432,11 +447,40 @@ static int audio_thread(SceSize args, void *argp)
         t1 = plat_time_us();
         __sceSasCore(&g_core, g_mix[side]);
         t2 = plat_time_us();
+        {                                                       /* measure what SAS produced, once per second */
+            static u32 grains, clipped, zc, nsamp, peak;
+            static int last = 0;
+            s16 *m = g_mix[side];
+            int k, act = 0;
+            sceKernelDcacheInvalidateRange(m, sizeof(s16) * GRAIN * 2);
+            for (k = 0; k < GRAIN * 2; k += 2) {
+                int a = m[k] < 0 ? -m[k] : m[k];
+                if (a > (int)peak) peak = (u32)a;
+                if (a >= 32700) clipped++;
+                if ((m[k] < 0) != (last < 0)) zc++;
+                last = m[k]; nsamp++;
+            }
+            if (++grains >= 172) {
+                for (k = 0; k < NVOICES; k++) if (g_vo[k].busy) act++;
+                if (g_playing) plog("sas: out peak=%u clipped=%u zcr=%u/1000 voices=%d dropped=%u steals=%u folds=%u", (unsigned)peak, (unsigned)clipped, (unsigned)(zc * 1000 / (nsamp ? nsamp : 1)), act, (unsigned)g_dropped, (unsigned)g_steals, (unsigned)g_folds);
+                grains = clipped = zc = nsamp = peak = 0;
+            }
+        }
         {
             u32 ef = __sceSasGetEndFlag(&g_core);               /* valid after the synthesis call */
             for (i = 0; i < NVOICES; i++) if (g_vo[i].busy && PSP_SAS_GET_FLAG_AT(ef, i)) g_vo[i].busy = 0;
         }
-        vol = (int)((float)PSP_AUDIO_VOLUME_MAX * g_gain);
+        /* The music fade used to be the output volume; that also muted the effects (and g_gain stays 0 after a fade until the next
+         * PLAY). Now the fade scales the SAS block on the CPU and MUSIC(6,n) effects (PM2EFC.EFC through the FM synth) are added
+         * after it, so the output volume is always full. */
+        if (g_gain < 1.0f || pmd_effect_busy()) {
+            s16 *b = g_mix[side];
+            sceKernelDcacheInvalidateRange(b, sizeof(s16) * GRAIN * 2);
+            if (g_gain < 1.0f) for (i = 0; i < GRAIN * 2; i++) b[i] = (s16)((float)b[i] * g_gain);
+            pmd_effect_add(b, GRAIN);
+            sceKernelDcacheWritebackRange(b, sizeof(s16) * GRAIN * 2);
+        }
+        vol = PSP_AUDIO_VOLUME_MAX;
         sceAudioOutputPannedBlocking(g_audio_ch, vol, vol, g_mix[side]);
         t3 = plat_time_us();
         perf_sas(t1 - t0, t2 - t1, t3 - t2);          /* the SAS thread is not part of the main-thread total */
@@ -457,11 +501,11 @@ static int audio_thread(SceSize args, void *argp)
 
 /* ------------------------------------------------------------------------------------------------ interface */
 
-int sas_available(void) { return 1; }
-int sas_enabled(void)   { return g_thread >= 0 && g_running; }
-int sas_playing(void)   { return sas_enabled() && g_playing && mmd_active(&g_mmd); }
+int gm_available(void) { return 1; }
+int gm_enabled(void)   { return g_thread >= 0 && g_running; }
+int gm_playing(void)   { return gm_enabled() && g_playing && mmd_active(&g_mmd); }
 
-int sas_open(void)
+int gm_open(void)
 {
     int i;
     if (g_thread >= 0) return 0;
@@ -481,7 +525,7 @@ int sas_open(void)
     return 0;
 }
 
-void sas_close(void)
+void gm_close(void)
 {
     if (g_thread < 0) return;
     g_quit = 1;                                         /* the thread ends itself; it is never terminated from outside */
@@ -497,30 +541,28 @@ void sas_close(void)
 static int post(int cmd)
 {
     int i;
-    if (!sas_enabled()) return -1;
+    if (!gm_enabled()) return -1;
     for (i = 0; i < 200 && g_cmd != CMD_NONE; i++) sceKernelDelayThread(1000);
     g_cmd = cmd;
     return 0;
 }
 
-void sas_play(int n)
+void gm_play(int n)
 {
     char name[16];
     u32 size = 0;
     u8 *d;
     int i;
-    if (!sas_enabled()) return;
+    if (!gm_enabled()) return;
     if (n >= 1 && n <= 31) snprintf(name, sizeof(name), "G%d.MMD", n);
     else if (n >= 1001 && n <= 1007) snprintf(name, sizeof(name), "B%dG.MMD", n - 1000);
     else return;
     d = fs_read(name, &size);
-    if (!d) { plog("sas: %s not found", name); sas_stop(); return; }
+    if (!d) { plog("sas: %s not found", name); gm_stop(); return; }
     for (i = 0; i < 200 && g_cmd != CMD_NONE; i++) sceKernelDelayThread(1000);
     g_req_data = d; g_req_size = size;
     g_cmd = CMD_PLAY;
 }
 
-void sas_stop(void) { post(CMD_STOP); }
-void sas_fade(void) { post(CMD_FADE); }
-
-#endif /* PSP */
+void gm_stop(void) { post(CMD_STOP); }
+void gm_fade(void) { post(CMD_FADE); }

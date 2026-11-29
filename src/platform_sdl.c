@@ -13,6 +13,7 @@
 #include "gfx.h"
 #include "gfx_cpu.h"
 #include "pmd.h"
+#include "gm.h"
 #include "music.h"
 #include "log.h"
 #include "pointer.h"
@@ -401,7 +402,8 @@ int plat_list_dir(const char *path, int (*cb)(const char *name, int is_dir, void
 static void SDLCALL audio_cb(void *ud, Uint8 *stream, int len)
 {
     (void)ud;
-    pmd_mix((s16 *)stream, len / 4);
+    if (gm_enabled()) gm_mix((s16 *)stream, len / 4);        /* General MIDI music (gm.c) */
+    else pmd_mix((s16 *)stream, len / 4);
 }
 
 int plat_audio_open(void)

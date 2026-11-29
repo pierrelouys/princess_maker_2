@@ -1,8 +1,8 @@
 # Native PSP target. Shared game code is in ../src, PSP-only code in src/ here.
 TARGET = PM2PORT
 CORE = ../src
-CORE_OBJS = settings perf fs gaiji dsksel savedata ending pt1 gfx font_fallback symtab calendar game bb prims pmd mmd sas music musya loadscr mainscr pcalc items itemwin wingrp vvram anime util helpers schedule txfeed tour iconwin profwin ivent girlwin namein pointer buildinfo main
-OBJS = $(addprefix $(CORE)/,$(addsuffix .o,$(CORE_OBJS))) src/platform_psp.o src/log_psp.o src/mem_psp.o src/gfx_ge.o src/ge_texcache.o
+CORE_OBJS = settings perf fs gaiji dsksel savedata ending pt1 gfx font_fallback symtab calendar game bb prims pmd mmd music musya loadscr mainscr pcalc items itemwin wingrp vvram anime util helpers schedule txfeed tour iconwin profwin ivent girlwin namein pointer buildinfo main
+OBJS = $(addprefix $(CORE)/,$(addsuffix .o,$(CORE_OBJS))) src/platform_psp.o src/log_psp.o src/mem_psp.o src/gfx_ge.o src/ge_texcache.o src/sas.o
 
 INCDIR = $(CORE)
 CFLAGS = -O2 -G0 -Wall -Wextra -std=c99 -DPSP=1

@@ -10,9 +10,11 @@ Format: `- [ ] **Title** (area; targets) - what is wrong / what to do. Reference
 
 ## Open
 
-- **Mouse cursor, remaining places** (written, not tested): the walking direction window (`WIDDIRSL`, `musya.c`) should show the cursor and take the direction from the pointer; a click on empty space still chooses the highlighted item in every window; check the cursor on the PSP (GE path: `pointer_pre_present` before `gfxge_present_commands`, restore after the swap); other windows that call `MSCSRT` in the source (`WIDSLCT`, `WIDMULT`, `WIDAGE`, `WIDBLOOD` all covered or via `SLCT`) were not each compared.
+- [ ] **Adventure screen garbage** (cause found 2026-11-28: face frame save was 14 x 120, frame is 16 x 140; fixed in wingrp.c, written, not tested; the face windows of the text window in prims.c `WinDef` use 14 x 120 frames of their own and were not changed) (RPG map; all targets) - `adv_screen` shots: a twisted rope (hook under the gold box, runs down through the camp button) and an L-shaped thin black line remain on the right panel / left of the dialog box; not identified. Checked: not a record of FXYAJI / FXHPMP / FRMMSYAR / FRMMAINR (no thin tall record exists in any PT1), so it is probably a restore / copy smear (saved area of the face window, or a `gfx_copy` overlap). Next: log which windows (`TXOPEN` face, `WWIVENT`) are open when it shows, compare `gfx_get` / `gfx_put` rectangles with `WID_TEXT_OPEN` / `WID_TEXT_CLOSE` (`KOSO4/WIDTEXT.ASM`). WIDDIRSL buttons + cursor: written, not tested (2026-11-28).
 
-- [ ] **SAS sound** (audio; PSP only) - sounds nothing like the original. Needs a careful review of `src/sas.c` against the PSP
+- **Mouse cursor, remaining places** (written, not tested): the walking direction window (`WIDDIRSL`) is ported 2026-11-28 (written, not tested; hit test on the drawn rectangles); a click on empty space still chooses the highlighted item in every window; check the cursor on the PSP (GE path: `pointer_pre_present` before `gfxge_present_commands`, restore after the swap); other windows that call `MSCSRT` in the source (`WIDSLCT`, `WIDMULT`, `WIDAGE`, `WIDBLOOD` all covered or via `SLCT`) were not each compared.
+
+- [ ] **SAS sound** (audio; PSP only) - sounds nothing like the original. Needs a careful review of `psp/src/sas.c` against the PSP
   SDK documents and headers (`pspsascore.h`, the sascore sample) and the PHD/PBD bank made by `tools/sf2_to_phd.py`: voice
   setup, pitch, ADSR, volume and fade, loop flags, sample rate, ADPCM encoding, how `mmd.c` drives it. The SAS is poorly
   documented, so use the SDK sources and samples in `pspsdk.zip` and do not guess: where something cannot be established,
@@ -58,3 +60,13 @@ Format: `- [ ] **Title** (area; targets) - what is wrong / what to do. Reference
 
 - [x] 2026-11-27 `@1..@9` text window switch (guard talk, `SCNCASTL`): `host_direct()` now selects the window (`prims.c`). Written, not tested in the game.
 - [x] 2026-11-27 `DEF_STR_STAR[]` read from `PM2.EXE` (`wingrp.c` `strtabs_init()`): the "Saturn:" label of the guardian star window. Written, not tested in the game.
+
+## From things_to_fix (2026-11-28)
+- Catmull-Rom filter cost (PSP) [2026-11-29, written, not tested: log showed pass1 14.9 + final 13.6 ms per present; BOX final 7.8 ms from one wide sprite thrashing the 64-line texture cache -> `buf_strips`; pass H strips 40 px; centre tap without destination read; the rest is 1.45 M blended bilinear pixels, see WORKFLOW 2026-11-29. Next if still too slow: report the new `pass1` / `final` figures, then decide with the user]: rewritten as 15 full-width sprites instead of ~3500 one-pixel-wide ones (see WORKFLOW log 2026-11-28); written, not tested. Check the perf line `gpu=` with Filtering = Catmull-Rom (was ~160 to 184 ms per present). If still high, next suspects: `trim_slot2` / `restore_slot2` (512 KB copies per frame when slot 2 holds a surface) and the per-pixel cost of the 5-tap blended passes (~1.4 M pixels); `box` / `blend` are much cheaper.
+- SAS sound effects: written, not tested (see WORKFLOW log 2026-11-28). Check on the PSP that effects sound with audio = SAS and that the music does not glitch while one plays.
+- Mouse cursor no longer jumps on screen change; resettles on arrow press: written, not tested.
+- Debug menu (PSP only): third row opens Settings (filtering / audio): written, not tested.
+- Adventure screen (`adv_screen/bug.txt`): garbage elements (leftover portraits?), no cursor, direction buttons do not light up; fix against the DOS / PC-98 code (open).
+
+## Web build (2026-11-29, written, never compiled or run)
+- [ ] **First `./build.sh web` and playtest in a browser** (`web/README.md`): that the two downloads exist (versions in `build.sh`), that every core source compiles for wasm32-wasi, the WASI call set in `web/pm2.js`, Asyncify speed / size, audio, mouse and touch, saves surviving a reload, IndexedDB size with all LBX plus the banks. Possible follow-ups: a zip picker, a phone-portrait layout, `fd_readdir`.

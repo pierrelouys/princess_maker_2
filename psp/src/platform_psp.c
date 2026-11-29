@@ -121,9 +121,9 @@ static void stick_move(int lx, int ly)
     int ox = g_mpx >> 4, oy = g_mpy >> 4;
     g_mpx += stick_speed(lx); g_mpy += stick_speed(ly);
     if (g_mpx < 0) g_mpx = 0;
-    if (g_mpx > 608 * 16) g_mpx = 608 * 16;
+    if (g_mpx > 639 * 16) g_mpx = 639 * 16;
     if (g_mpy < 0) g_mpy = 0;
-    if (g_mpy > 368 * 16) g_mpy = 368 * 16;
+    if (g_mpy > 399 * 16) g_mpy = 399 * 16;
     if ((g_mpx >> 4) != ox || (g_mpy >> 4) != oy) g_mmoved = 1;
 }
 void plat_mouse_set(int x, int y) { g_mpx = x * 16; g_mpy = y * 16; g_mmoved = 0; }   /* the cursor was put on an item by the pad */

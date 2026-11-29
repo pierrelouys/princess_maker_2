@@ -15,3 +15,5 @@ PM2_PSP/
 PM2PORT.CFG
 PM2PORT_PLAIN*
 EBOOT_PLAIN.PBP
+.toolchain/
+pm2_web/

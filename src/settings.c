@@ -10,16 +10,18 @@
 #endif
 static const char *const FLT_NAME[FLT_COUNT] = { "nearest", "linear", "box", "blend", "catmull" };
 
-Settings g_set = { 0, 1, 0, FILTER_DEFAULT, 35, 0 };
+Settings g_set = { 0, 1, 0, FILTER_DEFAULT, 35, 1 };
 
 static void apply(const char *key, const char *val)
 {
-    if (!strcmp(key, "audio")) g_set.audio = !strcmp(val, "sas") ? 1 : 0;
+    if (!strcmp(key, "audio")) g_set.audio = (!strcmp(val, "gm") || !strcmp(val, "sas")) ? 1 : 0;
     else if (!strcmp(key, "log")) g_set.log = (!strcmp(val, "off") || !strcmp(val, "0")) ? 0 : 1;
     else if (!strcmp(key, "units")) g_set.imperial = !strcmp(val, "imperial") ? 1 : 0;
     else if (!strcmp(key, "filter")) {
         int i;
         for (i = 0; i < FLT_COUNT; i++) if (!strcmp(val, FLT_NAME[i])) g_set.filter = i;
+    } else if (!strcmp(key, "bank")) {
+        g_set.bank = !strcmp(val, "merlin") ? 1 : 0;
     } else if (!strcmp(key, "scroll")) {
         g_set.scroll = !strcmp(val, "smooth") ? 1 : 0;
     } else if (!strcmp(key, "soften")) {
@@ -37,7 +39,8 @@ void settings_load(void)
     g_set.imperial = 0;
     g_set.filter = FILTER_DEFAULT;
     g_set.soften = 35;
-    g_set.scroll = 0;
+    g_set.scroll = 1;               /* default: smooth text */
+    g_set.bank = 0;
     f = fopen(CFG_NAME, "rb");
     if (!f) return;
     while (fgets(line, sizeof(line), f)) {
@@ -56,8 +59,8 @@ void settings_save(void)
 {
     FILE *f = fopen(CFG_NAME, "wb");
     if (!f) return;
-    fprintf(f, "audio=%s\r\nlog=%s\r\nunits=%s\r\nfilter=%s\r\nsoften=%d\r\nscroll=%s\r\n", g_set.audio ? "sas" : "fm", g_set.log ? "on" : "off",
+    fprintf(f, "audio=%s\r\nlog=%s\r\nunits=%s\r\nfilter=%s\r\nsoften=%d\r\nscroll=%s\r\nbank=%s\r\n", g_set.audio ? "gm" : "fm", g_set.log ? "on" : "off",
             g_set.imperial ? "imperial" : "metric", FLT_NAME[g_set.filter >= 0 && g_set.filter < FLT_COUNT ? g_set.filter : FILTER_DEFAULT], g_set.soften,
-            g_set.scroll ? "smooth" : "instant");
+            g_set.scroll ? "smooth" : "instant", g_set.bank ? "merlin" : "timgm");
     fclose(f);
 }

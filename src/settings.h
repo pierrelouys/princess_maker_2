@@ -6,8 +6,9 @@
  *   filter=nearest | linear | box | blend | catmull   filtering of the final scale to the screen. SDL: nearest (integer scale, the
  *                     default) or linear (smooth, any scale); box, blend and catmull count as linear there. PSP: all five
  *                     (default linear): box = 2 x 2 average, blend = sharp + box, catmull = Catmull-Rom low-pass (gfx_ge.c)
+ *   bank=timgm | merlin   General MIDI sound bank (gm.c, psp/src/sas.c): PM2GM.* or PM2GM2.* in the game folder
  *   soften=0..100     PSP, filter=blend: weight of the box layer (default 35)
- *   scroll=instant | smooth   a full dialogue window: the one line jump of the DOS build (default) or an animated move; a press of
+ * *scroll=instant | smooth   (default smooth) a full dialogue window: the one line jump of the DOS build (default) or an animated move; a press of
  *                     CIRCLE / CROSS / click during the move ends it and counts as the press of the next @P pause
  */
 #ifndef PM2_SETTINGS_H
@@ -15,12 +16,13 @@
 #include "common.h"
 
 typedef struct {
-    int audio;      /* MUSIC_FM = 0, MUSIC_SAS = 1 (music.h) */
+    int audio;      /* MUSIC_FM = 0, MUSIC_GM = 1 (music.h) */
     int log;        /* 1 = logging on */
     int imperial;   /* 1 = imperial units (inches, pounds) */
     int filter;     /* FLT_* : 0 nearest, 1 bilinear, 2 box, 3 blend, 4 Catmull-Rom (SDL: 0 or 1) */
     int soften;     /* 0..100, filter blend */
     int scroll;     /* 0 = instant (DOS), 1 = smooth: a full text window moves up one line step by step */
+    int bank;       /* General MIDI sound bank: 0 = PM2GM.PHD / .PBD (TimGM6mb), 1 = PM2GM2.PHD / .PBD (Merlin Gold, on trial) */
 } Settings;
 
 enum { FLT_NEAREST, FLT_LINEAR, FLT_BOX, FLT_BLEND, FLT_CATMULL, FLT_COUNT };

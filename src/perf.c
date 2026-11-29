@@ -117,7 +117,7 @@ static void report(u32 now)
     u32 acc[PF_N], cnt[PC_N], frames = g_frames, total = now - g_win, s0, w0, q0, c0, v0;
     u64 cum = 0;
     u32 prev_h = 0, sum_h = 0;
-    char line[512], mem[160];
+    char line[1024], mem[480];
     int i, n;
 
     g_acc[g_cur] += now - g_last;       /* close the open interval */
@@ -160,12 +160,14 @@ static void report(u32 now)
                   (unsigned)((u64)s0 * 10000ull / total / 10u), (unsigned)((u64)s0 * 10000ull / total % 10u),
                   (unsigned)((u64)w0 * 10000ull / total / 10u), (unsigned)((u64)w0 * 10000ull / total % 10u), mem);
     /* which backend is making the sound, and the SAS thread's cost when it is (ms of thread time per second) */
-    n += snprintf(line + n, sizeof(line) - (size_t)n, " | music=%s", music_mode() == MUSIC_SAS ? "SAS" : "FM");
-    if (music_mode() == MUSIC_SAS && n < (int)sizeof(line))
+    n += snprintf(line + n, sizeof(line) - (size_t)n, " | music=%s", music_mode() == MUSIC_GM ? MUSIC_GM_TAG : "FM");
+#ifdef PSP
+    if (music_mode() == MUSIC_GM && n < (int)sizeof(line))
         n += snprintf(line + n, sizeof(line) - (size_t)n, " sas thread ms/s: seq=%u.%u core=%u.%u wait=%u.%u",
                       (unsigned)((u64)q0 * 10000ull / total / 10u), (unsigned)((u64)q0 * 10000ull / total % 10u),
                       (unsigned)((u64)c0 * 10000ull / total / 10u), (unsigned)((u64)c0 * 10000ull / total % 10u),
                       (unsigned)((u64)v0 * 10000ull / total / 10u), (unsigned)((u64)v0 * 10000ull / total % 10u));
+#endif
     plog("%s", line);
 }
 

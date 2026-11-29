@@ -9,6 +9,7 @@
 #include "common.h"
 
 void musya_init(void);      /* binds WWMUSYA; needs symtab_load() */
+void musya_dirsl_now_close(void);   /* WIDDIRSL_NOW_CLOSE: the arrow window closes while a text pause / select window runs */
 
 /* load a map and draw the view once (host harness, tools/musya_harness.c) */
 void musya_view(int type, int bank_sw, int loc_x, int loc_y, int girl_x, int girl_y, int dir);

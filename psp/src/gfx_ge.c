@@ -140,6 +140,38 @@ void gfxge_sync(void)
 }
 
 /* A frame's list has a fixed size and cannot wrap: when it gets long, end it, wait for the GE, start again at the top. */
+/* ---- GE stage timing for the perf line (only while the log is on) ----------------------------------------------------
+ * The final pass is cut into stages: the list is finished and waited for after each one, and the wait is charged to that stage
+ * (GE busy time of the stage, in microseconds, summed per perf report). The extra syncs only exist while logging; they make the
+ * stages run one after the other, which is also what a single list does. Stages: game = everything the game drew this frame,
+ * trim = slot 2 surface moved out for the filter buffers, pass1 = box / catmull H pass, final = the last pass up to the swap,
+ * restore = slot 2 surface moved back after the swap. */
+enum { ST_GAME, ST_TRIM, ST_PASS1, ST_FINAL, ST_RESTORE, ST_N };
+static const char *const ST_NAME[ST_N] = { "game", "trim", "pass1", "final", "restore" };
+static u32 g_st_us[ST_N], g_st_n[ST_N], g_st_max[ST_N];
+static u32 g_trims, g_restores, g_presents_f, g_slot2_busy;
+static int g_prof;                                 /* this frame is timed */
+static const char *const FLT_TXT[] = { "nearest", "linear", "box", "blend", "catmull" };
+
+static u32 now_us32(void) { return (u32)sceKernelGetSystemTimeLow(); }
+
+static void stage_cut(int st)                      /* the list so far is run to the end and its time charged to `st` */
+{
+    u32 t0, dt;
+    if (!g_prof || !g_open) return;
+    PERF_ENTER(PF_GPU);
+    t0 = now_us32();
+    sceGuFinish();
+    sceGuSync(GU_SYNC_FINISH, GU_SYNC_WHAT_DONE);
+    dt = now_us32() - t0;
+    PERF_LEAVE();
+    g_open = 0;
+    g_sync_gen++;
+    ge_texcache_new_gen();
+    g_st_us[st] += dt; g_st_n[st]++;
+    if (dt > g_st_max[st]) g_st_max[st] = dt;
+}
+
 static void list_room(void)
 {
     list_open();
@@ -202,6 +234,7 @@ static u32  g_slot_tick[GE_SURF_SLOTS];
 static u32  g_tick;
 static u8  *g_backing[GFX_NSURF];
 static u8   g_valid[GFX_NSURF];            /* the surface has contents (in a slot or in its backing) */
+static u8   g_dirty[GFX_NSURF];            /* the slot holds newer contents than the backing (drawn on since the last copy either way): an eviction copies only then */
 static u8  *g_bounce;
 static unsigned g_swaps_out, g_swaps_in, g_clears_in;
 
@@ -238,11 +271,13 @@ static int ensure(int surf, int keep)
                 if (i != keep && (slot < 0 || g_slot_tick[i] < g_slot_tick[slot])) slot = i;
             {
                 int out = g_slot_surf[slot];
-                if (!g_backing[out]) {
-                    g_backing[out] = (u8 *)memalign(16, GE_SURF_W * GE_SURF_H * 2);
-                    if (!g_backing[out]) plog("ge: surface backing alloc failed");
+                if (g_dirty[out] || !g_backing[out]) {
+                    if (!g_backing[out]) {
+                        g_backing[out] = (u8 *)memalign(16, GE_SURF_W * GE_SURF_H * 2);
+                        if (!g_backing[out]) plog("ge: surface backing alloc failed");
+                    }
+                    if (g_backing[out]) { transfer(0, 0, GE_SURF_W, GE_SURF_H, GE_SURF_W, vram_of(slot), 0, 0, GE_SURF_W, g_backing[out]); g_dirty[out] = 0; }
                 }
-                if (g_backing[out]) transfer(0, 0, GE_SURF_W, GE_SURF_H, GE_SURF_W, vram_of(slot), 0, 0, GE_SURF_W, g_backing[out]);
                 g_slot_of[out] = -1;
                 g_swaps_out++;
             }
@@ -251,12 +286,14 @@ static int ensure(int surf, int keep)
         g_slot_of[surf] = slot;
         if (g_valid[surf] && g_backing[surf]) {
             transfer(0, 0, GE_SURF_W, GE_SURF_H, GE_SURF_W, g_backing[surf], 0, 0, GE_SURF_W, vram_of(slot));
+            g_dirty[surf] = 0;
             g_swaps_in++;
         } else {
             sceGuDrawBufferList(GU_PSM_4444, (void *)(uintptr_t)(GE_SCREEN_OFS + (unsigned)slot * GE_SLOT_BYTES), GE_SURF_W);
             g_cur_slot = slot;
             fill_raw(0, 0, GE_SURF_W, GE_SURF_H, 0);
             g_valid[surf] = 1;
+            g_dirty[surf] = 1;
             g_clears_in++;
         }
     }
@@ -269,6 +306,7 @@ static void bind(int surf)
 {
     int slot = ensure(surf, -1);
     g_valid[surf] = 1;
+    g_dirty[surf] = 1;
     if (slot != g_cur_slot) {
         sceGuDrawBufferList(GU_PSM_4444, (void *)(uintptr_t)(GE_SCREEN_OFS + (unsigned)slot * GE_SLOT_BYTES), GE_SURF_W);
         g_cur_slot = slot;
@@ -324,6 +362,7 @@ static int put_saved(int surf, const Pat *p, int x, int y, const int *clip)
     list_room();
     ds = ensure(surf, -1);
     g_valid[surf] = 1;
+    g_dirty[surf] = 1;
     transfer_barrier(vx1 - x, vy1 - y, vx2 - vx1, vy2 - vy1, sv->w, sv->data, vx1, vy1, GE_SURF_W, vram_of(ds));
     sv->gen = 0;                                       /* the GE is idle: nothing of the open list reads this block */
     g_saved_puts++;
@@ -448,9 +487,9 @@ void gfxb_put(int surf, const Pat *p, int x, int y, int masked, const int *clip)
  *            (shimmers), 100 = BOX. A hand made two level "trilinear" (real GU mipmaps: no, T16 / CLUT levels cannot be averaged).
  *   CATMULL  separable Catmull-Rom stretched by 1 / 0.675 (a real low-pass, about 6 texels wide: it removes the 1 pixel dither
  *            checker; the negative lobes keep edges and text sharp). Pass H: surface -> 432 x 400 RGB565 buffer; pass V: that
- *            buffer -> the screen (432 x 270 at 24, 1). Every output pixel = a few bilinear taps (two texels each), weight = vertex
- *            alpha, accumulated by blending: group A (heaviest positive tap, dest factor 0, so no clear), group N (negative lobes,
- *            reverse subtract), group B (other positive taps, add). The order keeps the running value in 0..255.
+ *            buffer -> the screen (432 x 270 at 24, 1). Each pass is 5 full-width sprites, one per tap offset -2..2 (weight = vertex
+ *            alpha), accumulated by blending: group A (centre, dest factor 0, so no clear), group N (negative lobes, reverse
+ *            subtract), group B (the others, add). See "Catmull-Rom as a handful of big sprites" below for why.
  * The intermediate buffers live in the memory of slot 2 (VRAM has no other room): a surface resident there goes to its RAM backing
  * before the passes and comes back right after the swap (trim_slot2 / restore_slot2); nothing is copied when the slot is empty.
  * Deviation from the old Catmull build: its intermediate and screen were RGBA8888; here the display buffer is RGB565 and the 432 x 400
@@ -471,22 +510,20 @@ static int g_slot2_out = -1;                          /* surface that was moved 
 #define CR_BW 448                                     /* 565 buffer stride: 448 x 400 x 2 = 0x57800 */
 #define CR_RATIO 0.675f
 #define CR_KRAD (2.0f / CR_RATIO)
-#define CR_MAXTAP 4
+#define CR_EDGE 4                                     /* rows below the H buffer filled with a copy of the last row (V taps reach row 403) */
+#define CR_SPLIT 216                                  /* output column where the source texture switches from half 0 to half 1 (320 * 0.675) */
 enum { G_A, G_N, G_B, NGRP };
 typedef struct { float u, v; u32 c; float x, y, z; } VF;           /* GU_TEXTURE_32BITF | GU_COLOR_8888 | GU_VERTEX_32BITF | GU_TRANSFORM_2D */
 #define VT_F (GU_TEXTURE_32BITF | GU_COLOR_8888 | GU_VERTEX_32BITF | GU_TRANSFORM_2D)
-typedef struct { float pos; unsigned a; } Tap;                     /* pos: sample position in texels (bilinear), a: weight * 255 */
-typedef struct { Tap t[NGRP][CR_MAXTAP]; int n[NGRP]; } PixTaps;
-static VF *g_hv[NGRP][2];                                           /* pass H vertices: group, texture half (0: x 0..511, 1: x 128..639) */
-static int g_hn[NGRP][2];
-static VF *g_vv[NGRP];                                              /* pass V vertices */
-static int g_vn[NGRP];
-static int g_taps_ok;
+typedef struct { int k; int g; unsigned a; } CTap;                 /* offset in source texels, blend group, weight * 255 */
+static CTap g_ct[5];
+static int g_ct_ok;
 
 void gfxge_set_filter(int mode, int soften)
 {
     g_flt = (mode >= FLT_NEAREST && mode <= FLT_CATMULL) ? mode : FLT_LINEAR;
     g_soften = soften < 0 ? 0 : (soften > 100 ? 100 : soften);
+    plog("ge: final filter mode=%d (0 nearest, 1 linear, 2 box, 3 blend, 4 catmull) soften=%d", g_flt, g_soften);
 }
 
 static int final_x(int dx0, int dw, int sx) { return dx0 + (sx * dw + GE_SURF_W / 2) / GE_SURF_W; }
@@ -516,13 +553,20 @@ static void surf_strips(int dx0, int dw, int dy0, int dh)
     }
 }
 
-/* A buffer of the filter memory drawn as one sprite: u 0..sw, v 0..sh to (dx0, dy0)..(dx0 + dw, dy0 + dh). */
-static void buf_sprite(int sw, int sh, int dx0, int dy0, int dw, int dh)
+/* The same buffer in 64 px destination strips. One wide sprite walks whole rows (raster-pipeline, Walking order); a row of the 320 texel
+ * RGBA8888 buffer is 80 cache lines of 4 x 8 texels, the cache holds 64 lines (texture-cache: 64 lines of 16 bytes x 8 rows, 16 sets of
+ * 4 ways), so every row reloaded its lines (8 x 16 bytes each). A 64 px strip is about 47 texels = 12 lines per row, and they are kept
+ * for the 8 rows of a band. Log: BOX final 7.8 ms for this one sprite against 3.2 ms for the whole linear pass in strips. */
+static void buf_strips(int sw, int sh, int dx0, int dy0, int dw, int dh)
 {
-    VF *v = (VF *)sceGuGetMemory((int)(sizeof(VF) * 2));
-    v[0].u = 0.0f;        v[0].v = 0.0f;        v[0].c = 0xFFFFFFFFu; v[0].x = (float)dx0;        v[0].y = (float)dy0;        v[0].z = 0.0f;
-    v[1].u = (float)sw;   v[1].v = (float)sh;   v[1].c = 0xFFFFFFFFu; v[1].x = (float)(dx0 + dw); v[1].y = (float)(dy0 + dh); v[1].z = 0.0f;
-    sceGuDrawArray(GU_SPRITES, VT_F, 2, 0, v);
+    int x;
+    for (x = 0; x < dw; x += GE_STRIP) {
+        int x1 = x + GE_STRIP < dw ? x + GE_STRIP : dw;
+        VF *v = (VF *)sceGuGetMemory((int)(sizeof(VF) * 2));
+        v[0].u = (float)x * (float)sw / (float)dw;  v[0].v = 0.0f;        v[0].c = 0xFFFFFFFFu; v[0].x = (float)(dx0 + x);  v[0].y = (float)dy0;        v[0].z = 0.0f;
+        v[1].u = (float)x1 * (float)sw / (float)dw; v[1].v = (float)sh;   v[1].c = 0xFFFFFFFFu; v[1].x = (float)(dx0 + x1); v[1].y = (float)(dy0 + dh); v[1].z = 0.0f;
+        sceGuDrawArray(GU_SPRITES, VT_F, 2, 0, v);
+    }
 }
 
 /* BOX pass 1: the surface at exactly 1/2 into the 320 x 200 RGBA8888 buffer. Leaves the draw buffer on the RTT; the caller points it back. */
@@ -554,67 +598,6 @@ static float cr_k(float x)
     if (x < 2.0f) return ((-0.5f * x + 2.5f) * x - 4.0f) * x + 2.0f;
     return 0.0f;
 }
-static int ifloor(float f) { int i = (int)f; return (f < (float)i) ? i - 1 : i; }
-
-/* All taps of output pixel X along an axis of src_n texels. */
-static void pix_taps(PixTaps *out, int X, int src_n)
-{
-    float acc[16];
-    float c = ((float)X + 0.5f) / CR_RATIO;
-    int k0 = ifloor(c - CR_KRAD), k1 = ifloor(c + CR_KRAD) + 1;
-    int lo = k0 < 0 ? 0 : k0, hi = k1 > src_n - 1 ? src_n - 1 : k1;
-    float sum = 0.0f;
-    int k, i;
-    Tap pos[8], neg[8];
-    int np = 0, nn = 0, best = 0;
-
-    for (i = 0; i < 16; i++) acc[i] = 0.0f;
-    for (k = k0; k <= k1; k++) {
-        float w = cr_k(((float)k + 0.5f - c) * CR_RATIO);
-        int idx = k < 0 ? 0 : (k > src_n - 1 ? src_n - 1 : k);
-        acc[idx - lo] += w;
-        sum += w;
-    }
-    for (i = lo; i <= hi; i++) acc[i - lo] /= sum;
-
-    i = lo;                                           /* runs of equal sign -> bilinear taps (two adjacent texels per tap) */
-    while (i <= hi) {
-        float w0 = acc[i - lo];
-        int sgn = w0 > 0.0f ? 1 : (w0 < 0.0f ? -1 : 0);
-        int j = i, p;
-        if (sgn == 0) { i++; continue; }
-        while (j + 1 <= hi) {
-            float wn = acc[j + 1 - lo];
-            if ((wn > 0.0f ? 1 : (wn < 0.0f ? -1 : 0)) != sgn) break;
-            j++;
-        }
-        for (p = i; p <= j; p += 2) {
-            Tap t;
-            float w;
-            if (p + 1 <= j) {
-                float wa = acc[p - lo], wb = acc[p + 1 - lo];
-                w = wa + wb;
-                t.pos = (float)p + 0.5f + wb / w;
-            } else {
-                w = acc[p - lo];
-                t.pos = (float)p + 0.5f;
-            }
-            if (w < 0.0f) w = -w;
-            if (w > 1.0f) w = 1.0f;
-            t.a = (unsigned)(w * 255.0f + 0.5f);
-            if (t.a < 1) t.a = 1;
-            if (sgn > 0) { if (np < 8) pos[np++] = t; } else { if (nn < 8) neg[nn++] = t; }
-        }
-        i = j + 1;
-    }
-
-    for (i = 1; i < np; i++) if (pos[i].a > pos[best].a) best = i;
-    out->n[G_A] = out->n[G_N] = out->n[G_B] = 0;
-    if (np > 0) out->t[G_A][out->n[G_A]++] = pos[best];
-    for (i = 0; i < np; i++)
-        if (i != best && out->n[G_B] < CR_MAXTAP) out->t[G_B][out->n[G_B]++] = pos[i];
-    for (i = 0; i < nn && out->n[G_N] < CR_MAXTAP; i++) out->t[G_N][out->n[G_N]++] = neg[i];
-}
 
 static VF *vf2(VF *v, float u0, float v0, float x0, float y0, float u1, float v1, float x1, float y1, unsigned a)
 {
@@ -624,63 +607,38 @@ static VF *vf2(VF *v, float u0, float v0, float x0, float y0, float u1, float v1
     return v + 2;
 }
 
-/* Built once, on the first Catmull-Rom frame: the weights never change, only the texture does. Two sweeps: count, then fill. */
-static void build_taps(void)
+/* Catmull-Rom as a handful of big sprites (Settings "Catmull-Rom").
+ * Why it was insanely expensive (pm2_log.txt, perf lines): the old build drew one sprite per output column (pass H, 1 px wide x 400 tall,
+ * about 2000 of them) and one per output row with 1-2 taps each (pass V), with blending: ~3500 primitives. The GE walks a sprite row by
+ * row (raster-pipeline "Walking order") and moves pixels in 16-byte blocks (texture-cache "Self-texturing"); a 1 px wide sprite pays a
+ * fetch + read-modify-write of a whole block for every single pixel row, so the cost is about 860 000 rows of 1 pixel: 160 to 184 ms
+ * per present on the PSP (4 ms with the plain bilinear pass).
+ * Now: the stretched Catmull-Rom kernel (support +-3 source texels, ratio 27 / 40) is sampled at the integer offsets -2..2 and each
+ * offset is ONE sprite over the whole picture (u = x / ratio + k, i.e. a bilinear tap at a constant offset from the pixel centre), so the
+ * filter is the same for every output pixel and needs no per-pixel tap table: 5 taps per axis, 3 blend groups, 10 sprites for pass H
+ * (two texture halves, 640 > 512) and 5 for pass V, all rows 216 to 432 pixels wide. The kernel is the Catmull-Rom values at the
+ * offsets (0.668, 0.215, -0.049) read by the bilinear texture unit, so it is the linear interpolation of the old kernel between the
+ * integer offsets: a little softer than the exact per-phase weights of the old build (deviation; no CPU work and no tap memory). */
+static void cr_init(void)
 {
-    static PixTaps hx[CR_DST_W], vy[CR_DST_H];
-    int X, Y, g, t, h, sweep;
-    int cnt_h[NGRP][2], cnt_v[NGRP];
-    memset(cnt_h, 0, sizeof(cnt_h)); memset(cnt_v, 0, sizeof(cnt_v));
-    for (X = 0; X < CR_DST_W; X++) pix_taps(&hx[X], X, CR_SRC_W);
-    for (Y = 0; Y < CR_DST_H; Y++) pix_taps(&vy[Y], Y, CR_SRC_H);
-    for (sweep = 0; sweep < 2; sweep++) {
-        if (sweep == 1) {
-            for (g = 0; g < NGRP; g++) {
-                for (h = 0; h < 2; h++) {
-                    g_hv[g][h] = cnt_h[g][h] ? (VF *)memalign(16, (size_t)cnt_h[g][h] * 2 * sizeof(VF)) : NULL;
-                    g_hn[g][h] = 0;
-                    if (cnt_h[g][h] && !g_hv[g][h]) { plog("ge: catmull tap alloc failed"); return; }
-                }
-                g_vv[g] = cnt_v[g] ? (VF *)memalign(16, (size_t)cnt_v[g] * 2 * sizeof(VF)) : NULL;
-                g_vn[g] = 0;
-                if (cnt_v[g] && !g_vv[g]) { plog("ge: catmull tap alloc failed"); return; }
-            }
-        }
-        for (X = 0; X < CR_DST_W; X++)                    /* pass H: one 1 pixel wide column per tap, u constant */
-            for (g = 0; g < NGRP; g++)
-                for (t = 0; t < hx[X].n[g]; t++) {
-                    float p = hx[X].t[g][t].pos;
-                    int half;
-                    if (p < 0.5f) p = 0.5f;
-                    if (p > (float)CR_SRC_W - 0.5f) p = (float)CR_SRC_W - 0.5f;
-                    half = p >= 320.0f;
-                    if (sweep == 0) cnt_h[g][half]++;
-                    else {
-                        float u = p - (half ? 128.0f : 0.0f);
-                        vf2(g_hv[g][half] + g_hn[g][half], u, 0.0f, (float)X, 0.0f, u, (float)CR_SRC_H, (float)(X + 1), (float)CR_SRC_H, hx[X].t[g][t].a);
-                        g_hn[g][half] += 2;
-                    }
-                }
-        for (Y = 0; Y < CR_DST_H; Y++)                    /* pass V: one 1 pixel high row per tap, v constant */
-            for (g = 0; g < NGRP; g++)
-                for (t = 0; t < vy[Y].n[g]; t++) {
-                    float p = vy[Y].t[g][t].pos;
-                    if (sweep == 0) cnt_v[g]++;
-                    else {
-                        vf2(g_vv[g] + g_vn[g], 0.0f, p, (float)CR_DST_X0, (float)(CR_DST_Y0 + Y),
-                            (float)CR_DST_W, p, (float)(CR_DST_X0 + CR_DST_W), (float)(CR_DST_Y0 + Y + 1), vy[Y].t[g][t].a);
-                        g_vn[g] += 2;
-                    }
-                }
-    }
-    for (g = 0; g < NGRP; g++) {
-        for (h = 0; h < 2; h++) if (g_hv[g][h]) sceKernelDcacheWritebackRange(g_hv[g][h], (unsigned)g_hn[g][h] * sizeof(VF));
-        if (g_vv[g]) sceKernelDcacheWritebackRange(g_vv[g], (unsigned)g_vn[g] * sizeof(VF));
-    }
-    g_taps_ok = 1;
+    float w[5], sum = 0.0f;
+    unsigned a1, a2, a0;
+    int k;
+    for (k = -2; k <= 2; k++) { w[k + 2] = cr_k((float)k * CR_RATIO); sum += w[k + 2]; }
+    a1 = (unsigned)(w[3] / sum * 255.0f + 0.5f);
+    a2 = (unsigned)(-w[4] / sum * 255.0f + 0.5f);
+    if (a2 < 1) a2 = 1;
+    a0 = 255u - 2u * a1 + 2u * a2;                    /* the weights add up to 255 */
+    g_ct[0].k =  0; g_ct[0].g = G_A; g_ct[0].a = a0;
+    g_ct[1].k = -2; g_ct[1].g = G_N; g_ct[1].a = a2;
+    g_ct[2].k =  2; g_ct[2].g = G_N; g_ct[2].a = a2;
+    g_ct[3].k = -1; g_ct[3].g = G_B; g_ct[3].a = a1;
+    g_ct[4].k =  1; g_ct[4].g = G_B; g_ct[4].a = a1;
+    g_ct_ok = 1;
+    plog("ge: catmull taps a0=%u a1=%u a2=%u", a0, a1, a2);
 }
 
-/* the three groups in order A (overwrite), N (subtract), B (add); `half` >= 0 selects the texture half of pass H */
+/* the three groups in order A (overwrite), N (subtract), B (add) keep the running value in 0..255 */
 static void blend_group(int g)
 {
     sceGuEnable(GU_BLEND);
@@ -689,21 +647,37 @@ static void blend_group(int g)
     else sceGuBlendFunc(GU_ADD, GU_SRC_ALPHA, GU_FIX, 0, 0xFFFFFF);
 }
 
+#define CR_STRIP 64                                   /* destination strip width: 2D drawing is profitable in 64 px strips (ge-overview, Memory performance) */
+
 static void catmull_passes(void)
 {
-    int g, h;
-    /* pass H: surface -> 432 x 400 RGB565 */
+    int g, t, st;
+    /* pass H: surface -> 432 x 400 RGB565 (+ CR_EDGE copies of the last row for the V taps), in 64 px destination strips. A strip reads
+     * about 95 source texels; its texture base is 16-byte aligned and never beyond column 128, so the 512 wide texture ends at column
+     * 640 at the latest and GU_CLAMP clamps at the picture edge exactly (what the two halves did). */
     sceGuDrawBufferList(GU_PSM_5650, (void *)(uintptr_t)GE_RTT_OFS, CR_BW);
-    sceGuScissor(0, 0, CR_DST_W, CR_SRC_H);
+    sceGuScissor(0, 0, CR_DST_W, CR_SRC_H + CR_EDGE);
     src_state();
     sceGuTexFunc(GU_TFX_MODULATE, GU_TCC_RGB);        /* colour = texel, alpha = the tap weight in the vertex colour */
     sceGuTexFilter(GU_LINEAR, GU_LINEAR);
     for (g = 0; g < NGRP; g++)
-        for (h = 0; h < 2; h++) {
-            if (!g_hn[g][h]) continue;
+        for (t = 0; t < 5; t++) {
+            if (g_ct[t].g != g) continue;
             blend_group(g);
-            sceGuTexImage(0, 512, 512, GE_SURF_W, (const void *)(uintptr_t)(GE_VRAM_BASE + GE_SCREEN_OFS + (h ? 128u * 2u : 0u)));
-            sceGuDrawArray(GU_SPRITES, VT_F, g_hn[g][h], 0, g_hv[g][h]);
+            for (st = 0; st * CR_STRIP < CR_DST_W; st++) {
+                float x0 = (float)(st * CR_STRIP), x1 = (float)((st + 1) * CR_STRIP < CR_DST_W ? (st + 1) * CR_STRIP : CR_DST_W);
+                float u0 = x0 / CR_RATIO + (float)g_ct[t].k, u1 = x1 / CR_RATIO + (float)g_ct[t].k;
+                int bx = (int)(u0 < 0.0f ? 0.0f : u0) - 8;
+                VF *v;
+                if (bx < 0) bx = 0;
+                bx &= ~7;
+                if (bx > 128) bx = 128;
+                v = (VF *)sceGuGetMemory((int)(sizeof(VF) * 4));
+                sceGuTexImage(0, 512, 512, GE_SURF_W, (const void *)(uintptr_t)(GE_VRAM_BASE + GE_SCREEN_OFS + (unsigned)bx * 2u));
+                vf2(v, u0 - (float)bx, 0.0f, x0, 0.0f, u1 - (float)bx, (float)CR_SRC_H, x1, (float)CR_SRC_H, g_ct[t].a);
+                vf2(v + 2, u0 - (float)bx, (float)CR_SRC_H - 0.5f, x0, (float)CR_SRC_H, u1 - (float)bx, (float)CR_SRC_H - 0.5f, x1, (float)(CR_SRC_H + CR_EDGE), g_ct[t].a);
+                sceGuDrawArray(GU_SPRITES, VT_F, 4, 0, v);
+            }
         }
     sceGuDisable(GU_BLEND);
     sceGuTexFlush();
@@ -712,33 +686,48 @@ static void catmull_passes(void)
 
 static void catmull_pass_v(void)
 {
-    int g;
+    int g, t, st;
     sceGuEnable(GU_TEXTURE_2D);                       /* the final pass had switched texturing off: white screen without this */
     sceGuTexMode(GU_PSM_5650, 0, 0, 0);
     sceGuTexImage(0, 512, 512, CR_BW, (const void *)(uintptr_t)(GE_VRAM_BASE + GE_RTT_OFS));
     sceGuTexFunc(GU_TFX_MODULATE, GU_TCC_RGB);
     sceGuTexFilter(GU_LINEAR, GU_LINEAR);
     sceGuTexWrap(GU_CLAMP, GU_CLAMP);
-    for (g = 0; g < NGRP; g++) {
-        if (!g_vn[g]) continue;
-        blend_group(g);
-        sceGuDrawArray(GU_SPRITES, VT_F, g_vn[g], 0, g_vv[g]);
-    }
+    for (g = 0; g < NGRP; g++)
+        for (t = 0; t < 5; t++) {
+            if (g_ct[t].g != g) continue;
+            blend_group(g);
+            for (st = 0; st * CR_STRIP < CR_DST_W; st++) {      /* 64 px destination strips, u is 1 : 1 */
+                int a = st * CR_STRIP, b = (st + 1) * CR_STRIP < CR_DST_W ? (st + 1) * CR_STRIP : CR_DST_W;
+                VF *v = (VF *)sceGuGetMemory((int)(sizeof(VF) * 2));
+                vf2(v, (float)a, (float)g_ct[t].k, (float)(CR_DST_X0 + a), (float)CR_DST_Y0,
+                    (float)b, (float)CR_SRC_H + (float)g_ct[t].k, (float)(CR_DST_X0 + b), (float)(CR_DST_Y0 + CR_DST_H), g_ct[t].a);
+                sceGuDrawArray(GU_SPRITES, VT_F, 2, 0, v);
+            }
+        }
     sceGuDisable(GU_BLEND);
 }
 
-/* A surface in slot 2 goes to its backing before the filter buffers use that memory (RAM copy by the GE, in the list). */
+/* A surface in slot 2 goes to its backing before the filter buffers use that memory (RAM copy by the GE, in the list), and only when
+ * the slot holds newer contents than the backing. It is NOT copied back after the swap: the surface simply has no slot until the
+ * game uses it again (ensure() brings it in then), so a frame that does not touch it pays nothing. */
 static int trim_slot2(void)                        /* 1 = the memory is free to use */
 {
     int out = g_slot_surf[2];
     g_slot2_out = -1;
     if (out < 0) return 1;
-    if (!g_backing[out]) {
-        g_backing[out] = (u8 *)memalign(16, GE_SURF_W * GE_SURF_H * 2);
-        if (!g_backing[out]) { plog("ge: surface backing alloc failed (filter)"); return 0; }
+    g_slot2_busy++;
+    if (g_dirty[out] || !g_backing[out]) {
+        if (!g_backing[out]) {
+            g_backing[out] = (u8 *)memalign(16, GE_SURF_W * GE_SURF_H * 2);
+            if (!g_backing[out]) { plog("ge: surface backing alloc failed (filter)"); return 0; }
+        }
+        transfer(0, 0, GE_SURF_W, GE_SURF_H, GE_SURF_W, vram_of(2), 0, 0, GE_SURF_W, g_backing[out]);
+        g_dirty[out] = 0;
+        g_trims++;
     }
-    transfer(0, 0, GE_SURF_W, GE_SURF_H, GE_SURF_W, vram_of(2), 0, 0, GE_SURF_W, g_backing[out]);
-    g_slot2_out = out;
+    g_slot_of[out] = -1;
+    g_slot_surf[2] = -1;
     return 1;
 }
 static void restore_slot2(void)                    /* after the swap: the GE is idle, the filter buffers are dead */
@@ -749,6 +738,8 @@ static void restore_slot2(void)                    /* after the swap: the GE is 
     if (g_slot_surf[2] != s || !g_backing[s]) return;
     list_open();
     transfer(0, 0, GE_SURF_W, GE_SURF_H, GE_SURF_W, g_backing[s], 0, 0, GE_SURF_W, vram_of(2));
+    g_restores++;
+    stage_cut(ST_RESTORE);
 }
 
 /* Ends the frame list: the surface goes through the CLUT16 pass (the selected filter) into the back buffer. Leaves the list finished
@@ -757,10 +748,15 @@ void gfxge_present_commands(void)
 {
     int rtt = g_flt >= FLT_BOX;
     list_open();
+    g_prof = log_enabled();
+    g_presents_f++;
+    stage_cut(ST_GAME);                                           /* what the game drew this frame (timed while logging) */
+    list_open();
     if (rtt) {
         if (!trim_slot2()) rtt = 0;                               /* no room for the backing: plain bilinear this frame */
-        if (rtt && g_flt == FLT_CATMULL && !g_taps_ok) build_taps();
-        if (g_flt == FLT_CATMULL && !g_taps_ok) rtt = 0;          /* out of memory: plain bilinear */
+        if (rtt && g_flt == FLT_CATMULL && !g_ct_ok) cr_init();
+        stage_cut(ST_TRIM);
+        list_open();
     }
     sceGuDisable(GU_ALPHA_TEST);
     logic_off();
@@ -769,6 +765,7 @@ void gfxge_present_commands(void)
     sceKernelDcacheWritebackRange(gfx_clut, 16 * sizeof(u32));
     if (rtt && g_flt == FLT_CATMULL) catmull_passes();
     else if (rtt) box_pass1();                        /* BOX and BLEND need the half size picture */
+    if (rtt) { sceGuTexFlush(); sceGuTexSync(); stage_cut(ST_PASS1); list_open(); }
     sceGuDrawBufferList(GU_PSM_5650, g_back, 512);
     sceGuScissor(0, 0, 480, 272);
     if (rtt) { sceGuTexFlush(); sceGuTexSync(); }
@@ -780,7 +777,7 @@ void gfxge_present_commands(void)
         catmull_pass_v();
     } else if (rtt && g_flt == FLT_BOX) {
         box_tex();
-        buf_sprite(BOX_W, BOX_H, GE_FINAL_X, 0, GE_FINAL_W, GE_FINAL_H);
+        buf_strips(BOX_W, BOX_H, GE_FINAL_X, 0, GE_FINAL_W, GE_FINAL_H);
     } else {
         int f = (g_flt == FLT_NEAREST) ? GU_NEAREST : GU_LINEAR;
         src_state();
@@ -792,11 +789,12 @@ void gfxge_present_commands(void)
             box_tex();
             sceGuEnable(GU_BLEND);
             sceGuBlendFunc(GU_ADD, GU_FIX, GU_FIX, fa * 0x010101u, fb * 0x010101u);
-            buf_sprite(BOX_W, BOX_H, GE_FINAL_X, 0, GE_FINAL_W, GE_FINAL_H);
+            buf_strips(BOX_W, BOX_H, GE_FINAL_X, 0, GE_FINAL_W, GE_FINAL_H);
             sceGuDisable(GU_BLEND);
         }
     }
     sceGuDisable(GU_TEXTURE_2D);
+    if (g_prof) { stage_cut(ST_FINAL); return; }       /* finished and waited for inside the cut */
     sceGuFinish();
     g_open = 0;
 }
@@ -845,6 +843,7 @@ void gfxb_copy(int ssurf, int sx, int sy, int dsurf, int dx, int dy, int w, int 
     ss = ensure(ssurf, -1);
     ds = ensure(dsurf, ss);
     g_valid[dsurf] = 1;
+    g_dirty[dsurf] = 1;
     overlap = ss == ds && sx < dx + w && dx < sx + w && sy < dy + h && dy < sy + h;
     if (!overlap) { transfer(sx, sy, w, h, GE_SURF_W, vram_of(ss), dx, dy, GE_SURF_W, vram_of(ds)); return; }
     if (!g_bounce) {
@@ -890,6 +889,7 @@ void gfxb_copy_masked(int ssurf, int sx, int sy, int dsurf, int dx, int dy, int 
     ss = ensure(ssurf, -1);
     ds = ensure(dsurf, ss);
     g_valid[dsurf] = 1;
+    g_dirty[dsurf] = 1;
     if (ds != g_cur_slot) { sceGuDrawBufferList(GU_PSM_4444, (void *)(uintptr_t)(GE_SCREEN_OFS + (unsigned)ds * GE_SLOT_BYTES), GE_SURF_W); g_cur_slot = ds; }
 
     /* pass A: pattern into the stencil nibble */
@@ -1208,10 +1208,20 @@ void gfxb_glyph(int surf, int x, int y, const u8 *rows, int w, int color, int ro
     sceGuDrawArray(GU_SPRITES, VT_TEX, 2, 0, v);
 }
 
-/* The ge: part of the [PM2-DIAG] perf line (called from src/perf.c, PSP only). */
+/* The ge: part of the [PM2-DIAG] perf line (called from src/perf.c, PSP only; once per report, resets the stage counters). */
 void psp_ge_stats(char *b, unsigned n)
 {
-    char t[96];
+    char t[96], st[224];
+    unsigned i, l = 0;
     ge_texcache_stats(t, sizeof t);
-    snprintf(b, n, "ge: %s | list_flush=%u surf out=%u in=%u | saved live=%d gets=%u puts=%u", t, g_flushes, g_swaps_out, g_swaps_in, g_nsaved, g_saved_gets, g_saved_puts);
+    st[0] = 0;
+    for (i = 0; i < ST_N && l < sizeof st - 40; i++)
+        l += (unsigned)snprintf(st + l, sizeof st - l, "%s=%u.%02ums(max %u.%02u, n=%u) ", ST_NAME[i],
+                                g_st_n[i] ? g_st_us[i] / g_st_n[i] / 1000u : 0u, g_st_n[i] ? (g_st_us[i] / g_st_n[i] / 10u) % 100u : 0u,
+                                g_st_max[i] / 1000u, (g_st_max[i] / 10u) % 100u, g_st_n[i]);
+    snprintf(b, n, "ge: filter=%s soften=%d presents=%u | GE ms per present by stage: %s| slot2 occupied=%u trims=%u restores=%u (512 KB each) slot2_surf=%d | %s | list_flush=%u surf out=%u in=%u | saved live=%d gets=%u puts=%u",
+             FLT_TXT[g_flt >= 0 && g_flt <= FLT_CATMULL ? g_flt : 1], g_soften, g_presents_f, st, g_slot2_busy, g_trims, g_restores, g_slot_surf[2],
+             t, g_flushes, g_swaps_out, g_swaps_in, g_nsaved, g_saved_gets, g_saved_puts);
+    memset(g_st_us, 0, sizeof g_st_us); memset(g_st_n, 0, sizeof g_st_n); memset(g_st_max, 0, sizeof g_st_max);
+    g_trims = g_restores = g_presents_f = g_slot2_busy = 0;
 }

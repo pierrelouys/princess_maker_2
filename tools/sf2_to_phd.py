@@ -1,7 +1,13 @@
 #!/usr/bin/env python3
-"""Build the General Midi instrument bank PM2GM.PHD / PM2GM.PBD (read by src/sas.c) from a GM SoundFont.
+"""Build the General Midi instrument bank PM2GM.PHD / PM2GM.PBD (read by psp/src/sas.c) from a GM SoundFont.
 
-    sf2_to_phd.py [TimGM6mb.sf2 [outdir]]
+    sf2_to_phd.py [--used tools/mmd_used.json] [soundfont.sf2 [outdir]]
+
+--rate HZ caps the waveform sampling rate (windowed-sinc low-pass, then decimation): the PSP has about 18 MB of heap, and a
+44.1 kHz copy of a large SoundFont does not fit. The tone pitch maths uses the stored rate, so tuning is unchanged.
+With --used only the programs the game's songs select, and in them only the zones that cover keys the songs play (and only
+the drum keys they play), are converted; every other program number points at the nearest packed one, so the bank stays small.
+The file comes from tools/mmd_used.py. Without it the whole General MIDI set is packed.
 
 Layout: the PHD/PBD format of docs "PHD_PBD_Format" (little endian).
   PHD   'PPHD' common attribute (version 0x00010000), 'PPPG' program attribute (programs 0..127), 'PPTN' tone attribute,
@@ -21,9 +27,19 @@ Things this bank defines because the document leaves them to the user:
   * a region whose SoundFont scale tuning is 0 (drums) is split into one tone per key with centerNote = that key.
 Bank 0 programs are the melodic presets, bank 128 preset 0 is the drum kit.
 """
-import sys, struct, math
+import sys, struct, math, json
 import numpy as np
 
+USED = None                                    # --used FILE (tools/mmd_used.py): pack only what the songs play
+if '--used' in sys.argv:
+    _i = sys.argv.index('--used')
+    USED = json.load(open(sys.argv[_i + 1]))
+    del sys.argv[_i:_i + 2]
+RATE_CAP = 0                                   # --rate HZ: waveforms sampled faster are low-passed and brought down to HZ
+if '--rate' in sys.argv:
+    _i = sys.argv.index('--rate')
+    RATE_CAP = int(sys.argv[_i + 1])
+    del sys.argv[_i:_i + 2]
 SRC = sys.argv[1] if len(sys.argv) > 1 else '/usr/share/sounds/sf2/TimGM6mb.sf2'
 OUT = sys.argv[2] if len(sys.argv) > 2 else '.'
 REF_VEL = 100
@@ -168,6 +184,17 @@ def resample(x, sc):
 
 
 _cache = {}
+def downsample(x, sc):
+    """Low-pass at 0.45 * the new Nyquist-limited band (windowed sinc), then Catmull-Rom resampling by sc < 1."""
+    fc = 0.5 * sc * 0.9
+    n = 64
+    t = np.arange(-n, n + 1)
+    h = 2 * fc * np.sinc(2 * fc * t) * np.blackman(2 * n + 1)
+    h /= h.sum()
+    y = np.convolve(np.asarray(x, dtype=np.float64), h, mode='same')
+    return resample(y, sc)
+
+
 def make_vag(sf, sid, r):
     """Returns (pbd bytes, looped, rate) for sample sid with the region's offsets and loop mode."""
     sh = sf['shdr'][sid]
@@ -183,8 +210,17 @@ def make_vag(sf, sid, r):
     a, b = start + s_off, end + e_off
     pcm = sf['smpl'][a:b].astype(np.int64)
     looped = mode in (1, 3) and (le + le_off) - (ls + ls_off) >= 8 and a <= ls + ls_off and le + le_off <= b
+    sc = 1.0
+    if RATE_CAP and rate > RATE_CAP and len(pcm) > 64:
+        sc = RATE_CAP / float(rate)
+        if looped and round((le + le_off - ls - ls_off) * sc) < 8:
+            sc = 1.0
+    if sc != 1.0:
+        pcm = downsample(pcm, sc)
+        rate = int(round(rate * sc))
     if looped:
-        L0, L1 = ls + ls_off - a, le + le_off - a
+        L0, L1 = int(round((ls + ls_off - a) * sc)), int(round((le + le_off - a) * sc))
+        L1 = min(L1, len(pcm))
         head, loop = pcm[:L0], pcm[L0:L1]
         head_raw = head
         pad = (-len(head)) % 28
@@ -261,28 +297,31 @@ def build():
                           adsr1=att_ms | (dec_ms << 16), adsr2=rel_ms | (int(round(sus * 1000)) << 16)))
         return len(tones) - 1
 
-    def kit(idx):
+    def kit(idx, keys=None):
         out = []
         for r in preset_regions(sf, idx):
             if r.get(56, 100) == 0:
                 for k in range(r['klo'], r['khi'] + 1):
-                    out.append(add_tone(r, k, k, center_override=k))
-            else:
+                    if keys is None or k in keys:
+                        out.append(add_tone(r, k, k, center_override=k))
+            elif keys is None or any(r['klo'] <= k <= r['khi'] for k in keys):
                 out.append(add_tone(r, r['klo'], r['khi']))
         return out
 
     progs = {}
+    need = {int(k): set(v) for k, v in USED['progs'].items()} if USED else None
     for p in range(128):
+        if need is not None and p not in need:
+            continue
         if (0, p) in find:
-            progs[p] = kit(find[(0, p)])
+            progs[p] = kit(find[(0, p)], need[p] if need is not None else None)
         else:
             print('program %d missing in the SoundFont, borrowing a neighbour' % p)
     for p in range(128):
         if p not in progs:
-            q = p
-            while q not in progs and q >= 0: q -= 1
-            progs[p] = progs[q] if q >= 0 else progs[min(progs)]
-    drum = kit(find[(128, 0)]) if (128, 0) in find else []
+            q = min(progs, key=lambda x: (abs(x - p), x))      # nearest packed program (unused numbers only)
+            progs[p] = progs[q]
+    drum = kit(find[(128, 0)], set(USED['drum']) if USED else None) if (128, 0) in find else []
     if not drum: print('WARNING: no drum kit (bank 128 preset 0) in the SoundFont')
 
     # ---- PBD

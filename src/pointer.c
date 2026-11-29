@@ -1,7 +1,7 @@
 /* pointer.c - mouse cursor. Original: KOSO2/VMUSCOR.ASM. MSCSRT / MSCSTP = pointer_show(1 / 0); MSCCHG (cursor 0 and 1 use the same
  * data MUSCURSOLE_1..4); the sprite is 32 x 32, four planes (CUR_DATA rows 0..3) and a mask plane (row 4, bit 1 = keep the screen);
- * the hot spot is the top left corner and the position is clamped to 0..608 x 0..368 (ADJMOV: MUSMAX_X = 640 - 32,
- * MUSMAX_Y = 400 - 32). The data is the table of the source file.
+ * the hot spot is the top left corner. Deviation (user): the original clamps the position to 0..608 x 0..368 (ADJMOV: MUSMAX_X = 640 - 32,
+ * MUSMAX_Y = 400 - 32), so the hot spot never reached the right and bottom edges; here it reaches 639 x 399 and the sprite is clipped by the screen. The data is the table of the source file.
  * Deviation: the original keeps the sprite in VRAM (VRAM_SAVE / VRAM_PUT / VRAM_LOAD on every move and interrupt). Here the sprite is put
  * on the screen only for the present and the saved area is put back right after (pointer_pre_present / pointer_post_present),
  * so nothing else that draws needs to know about it. */
@@ -55,8 +55,8 @@ static const unsigned char CUR_DATA[5 * 32 * 4] = {
 
 #define CUR_W 32
 #define CUR_H 32
-#define MAX_X (640 - CUR_W)
-#define MAX_Y (400 - CUR_H)
+#define MAX_X 639
+#define MAX_Y 399
 
 static u8  g_cur_pix[CUR_W * CUR_H];
 static u8  g_cur_mask[CUR_W * CUR_H];
@@ -80,10 +80,16 @@ static void build(void)
     g_ready = 1;
 }
 
+/* Deviation (port, user request): the sprite does not jump onto the highlighted item when a window opens or the screen changes;
+ * pointer_set() only moves it after a direction button (D-pad / arrow keys) was held since the window started, i.e. it "resettles"
+ * when the pad changes the choice. Mouse / analog movement is unaffected. */
+static int g_pad_dir;
+
 void pointer_show(int on)
 {
     if (!g_ready) build();
     on = on ? 1 : 0;
+    if (on) g_pad_dir = 0;      /* a new window: the cursor stays where it is until an arrow button is pressed */
     if (on != g_show) { g_show = on; gfx_dirty = 1; }
 }
 
@@ -91,6 +97,7 @@ int  pointer_visible(void) { return g_show; }
 void pointer_pos(int *x, int *y) { if (x) *x = g_x; if (y) *y = g_y; }
 void pointer_set(int x, int y)
 {
+    if (!g_pad_dir) return;
     if (x < 0) x = 0;
     if (y < 0) y = 0;
     if (x > MAX_X) x = MAX_X;
@@ -104,6 +111,7 @@ int  pointer_in(int x, int y, int w, int h) { return g_x >= x && g_x < x + w && 
 void pointer_poll(void)
 {
     int x, y;
+    if (plat_buttons() & (PM2_BTN_UP | PM2_BTN_DOWN | PM2_BTN_LEFT | PM2_BTN_RIGHT)) g_pad_dir = 1;
     if (!plat_mouse(&x, &y)) return;
     if (x < 0) x = 0;
     if (y < 0) y = 0;
@@ -130,9 +138,12 @@ void pointer_pre_present(void)
     if (!g_ready) build();
     old = gfx_set_target(GFX_SCREEN);
     memset(&g_save, 0, sizeof(g_save));
-    if (gfx_get(&g_save, g_x, g_y, CUR_W, CUR_H) == 0) {
-        g_sx = g_x; g_sy = g_y; g_saved = 1;
-        gfx_put(&g_cur, g_x, g_y, 1);
+    g_sx = g_x > 640 - CUR_W ? 640 - CUR_W : g_x;       /* the saved block always lies inside the screen; the sprite is clipped */
+    g_sy = g_y > 400 - CUR_H ? 400 - CUR_H : g_y;
+    if (gfx_get(&g_save, g_sx, g_sy, CUR_W, CUR_H) == 0) {
+        static const int clip[4] = { 0, 0, 639, 399 };
+        g_saved = 1;
+        gfx_put_clip(&g_cur, g_x, g_y, 1, clip);
     }
     gfx_set_target(old);
 }

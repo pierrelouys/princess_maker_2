@@ -590,7 +590,7 @@ static void win_face(const char *pt1)
 {
     int fx = cget(&GX, 0), fy = cget(&GY, 0);
     loadscr_release();
-    back_save(fx, fy, 14, 120);
+    back_save(fx, fy, 16, 140);                              /* the SSFACE frame is 128 x 140: 14 x 120 left its right rope and lower rows on the screen */
     if (!put_pt1("SSFACE.PT1", fx, fy, 1)) frame(fx, fy, 14, 120, GAWA_NORMAL);
     put_pt1(pt1, fx + 1, fy + 8, 0);
 }
@@ -728,7 +728,7 @@ void wingrp_txf_face(int kind, int arg, int x, int y)
         snprintf(n, sizeof(n), "F1%02d.PT1", 87 + arg);
     } else return;
     loadscr_release();
-    back_save(x, y, 14, 120);
+    back_save(x, y, 16, 140);                                /* size of SSFACE.PT1 (128 x 140), as in win_face */
     if (!put_pt1("SSFACE.PT1", x, y, 1)) frame(x, y, 14, 120, GAWA_NORMAL);
     put_pt1(n, x + 1, y + 8, 0);
 }

@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<title>Princess Maker 2 (native port)</title>
+<style>
+  html,body{margin:0;height:100%;background:#000;color:#ddd;font:15px system-ui,sans-serif;overscroll-behavior:none;touch-action:none}
+  body{display:flex;flex-direction:column;align-items:center;justify-content:center}
+  #stage{position:relative;width:100%;flex:1;display:flex;align-items:center;justify-content:center;min-height:0}
+  canvas{display:none;flex:none;aspect-ratio:640/400;image-rendering:pixelated;background:#000;touch-action:none}
+  #setup{max-width:34em;padding:16px;text-align:center}
+  #setup button,#setup label.btn,#bar button{font:inherit;padding:.7em 1.2em;margin:.3em;border:1px solid #888;border-radius:6px;background:#222;color:#eee;cursor:pointer}
+  #setup input{display:none}
+  #msg{min-height:1.4em;margin:.6em 0;color:#9c9}
+  #bar{display:none;position:fixed;top:calc(8px + env(safe-area-inset-top,0px));right:calc(8px + env(safe-area-inset-right,0px));flex-direction:column;gap:6px;z-index:10}
+  #bar button{width:44px;height:44px;padding:0;margin:0;font:22px/1 system-ui,sans-serif;border:1px solid rgba(255,255,255,.35);border-radius:0;background:rgba(255,255,255,.12);color:rgba(255,255,255,.8);cursor:pointer;display:flex;align-items:center;justify-content:center;-webkit-tap-highlight-color:transparent}
+  #bar button:hover,#bar button:active{background:rgba(255,255,255,.3)}
+  #pad{display:none;position:absolute;inset:0;pointer-events:none}
+  #pad .k{position:absolute;pointer-events:auto;user-select:none;-webkit-user-select:none;touch-action:none;border-radius:50%;
+          background:rgba(255,255,255,.18);border:2px solid rgba(255,255,255,.5);color:#fff;display:flex;align-items:center;
+          justify-content:center;font:bold 18px system-ui;width:48px;height:48px}
+  #pad .k.on{background:rgba(255,255,255,.5)}
+</style>
+</head>
+<body>
+<div id="stage">
+  <div id="setup">
+    <h2>Princess Maker 2</h2>
+    <p id="intro">The game files are not in this browser yet. Choose the folder that holds your copy of the English DOS game files
+       (<code>LIBINDEX.DIR</code>, the <code>*.LBX</code> files, ...) together with the sound bank files <code>PM2GM.PHD</code> /
+       <code>PM2GM.PBD</code> (and <code>PM2GM2.*</code>). They stay on this device, in the browser's storage; nothing is uploaded.
+       You can also drop the files on this page.</p>
+    <label class="btn">Choose folder<input id="dirpick" type="file" webkitdirectory multiple></label>
+    <label class="btn">Choose files<input id="filepick" type="file" multiple></label>
+    <div id="msg">Loading...</div>
+    <button id="start" style="display:none">Start game</button>
+    <button id="forget" style="display:none">Delete stored files and saves</button>
+  </div>
+  <canvas id="canvas" width="640" height="400"></canvas>
+  <div id="pad"></div>
+</div>
+<div id="bar"><button id="fs" title="Full screen" aria-label="Full screen">&#x26F6;</button><button id="padtoggle" title="Touch pad" aria-label="Touch pad">&#x1F3AE;</button></div>
+<script src="pm2.js"></script>
+</body>
+</html>

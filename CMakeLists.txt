@@ -10,11 +10,17 @@ if(NOT CMAKE_BUILD_TYPE)
 endif()
 
 set(PM2_CORE
-  src/bb.c src/settings.c src/perf.c src/calendar.c src/font_fallback.c src/fs.c src/gaiji.c src/game.c src/gfx.c src/gfx_cpu.c src/loadscr.c
-  src/dsksel.c src/savedata.c src/ending.c src/girlwin.c src/helpers.c src/iconwin.c src/items.c src/itemwin.c src/ivent.c src/main.c src/mainscr.c src/mmd.c src/music.c src/musya.c src/namein.c src/pointer.c src/pcalc.c src/pmd.c src/prims.c src/profwin.c src/pt1.c src/sas.c src/schedule.c src/symtab.c src/tour.c src/txfeed.c src/util.c src/anime.c src/vvram.c src/wingrp.c src/buildinfo.c)
-set(PM2_SDL_BACKEND sdl/platform_sdl.c sdl/log_sdl.c)
+  src/bb.c src/settings.c src/perf.c src/calendar.c src/font_fallback.c src/fs.c src/gaiji.c src/game.c src/gfx.c src/gfx_cpu.c src/gm.c src/loadscr.c
+  src/dsksel.c src/savedata.c src/ending.c src/girlwin.c src/helpers.c src/iconwin.c src/items.c src/itemwin.c src/ivent.c src/main.c src/mainscr.c src/mmd.c src/music.c src/musya.c src/namein.c src/pointer.c src/pcalc.c src/pmd.c src/prims.c src/profwin.c src/pt1.c src/schedule.c src/symtab.c src/tour.c src/txfeed.c src/util.c src/anime.c src/vvram.c src/wingrp.c src/buildinfo.c)
+set(PM2_SDL_BACKEND src/platform_sdl.c src/log_sdl.c)
+if(PM2_WEB)
+  # Browser target (build.sh web): clang from wasi-sdk to WebAssembly, the page is web/ (index.html, pm2.js). No SDL, no Emscripten.
+  set(PM2_SDL_BACKEND src/platform_web.c src/log_sdl.c)
+endif()
 
-find_package(SDL2 REQUIRED)
+if(NOT PM2_WEB)
+  find_package(SDL2 REQUIRED)
+endif()
 
 if(ANDROID)
   # SDL's Android project loads a shared library called "main". Untested sketch: see docs/targets.md.
@@ -34,19 +40,28 @@ add_custom_target(pm2_buildinfo
 add_dependencies(pm2 pm2_buildinfo)
 set_source_files_properties(src/buildinfo.c PROPERTIES COMPILE_DEFINITIONS PM2_BUILD_HEADER=1
                             OBJECT_DEPENDS ${CMAKE_BINARY_DIR}/buildinfo_gen.h)
-target_compile_definitions(pm2 PRIVATE PM2_SDL=1)
+if(PM2_WEB)
+  target_compile_definitions(pm2 PRIVATE PM2_WEB=1)
+  set_target_properties(pm2 PROPERTIES SUFFIX ".wasm")
+  # 1 MB C stack, memory grows on demand (the JS side re-reads memory.buffer after every call that can grow it)
+  target_link_options(pm2 PRIVATE -Wl,-z,stack-size=1048576 -Wl,--initial-memory=67108864 -Wl,--max-memory=1073741824 -Wl,--strip-all)
+else()
+  target_compile_definitions(pm2 PRIVATE PM2_SDL=1)
+endif()
 target_compile_options(pm2 PRIVATE -Wall -Wextra)
 
-if(TARGET SDL2::SDL2main AND NOT ANDROID)
+if(PM2_WEB)
+elseif(TARGET SDL2::SDL2main AND NOT ANDROID)
   target_link_libraries(pm2 PRIVATE SDL2::SDL2main)
 endif()
-if(TARGET SDL2::SDL2)
+if(PM2_WEB)
+elseif(TARGET SDL2::SDL2)
   target_link_libraries(pm2 PRIVATE SDL2::SDL2)
 else()
   target_include_directories(pm2 PRIVATE ${SDL2_INCLUDE_DIRS})
   target_link_libraries(pm2 PRIVATE ${SDL2_LIBRARIES})
 endif()
-if(NOT WIN32)
+if(NOT WIN32 AND NOT PM2_WEB)
   target_link_libraries(pm2 PRIVATE m)
 endif()
 if(MINGW)

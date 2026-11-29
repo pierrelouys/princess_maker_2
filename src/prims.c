@@ -25,6 +25,7 @@
 #include "log.h"
 #include "settings.h"
 #include "pointer.h"
+#include "musya.h"
 
 static void win_flush_all(void);     /* text windows: lay out a word that is still being collected */
 
@@ -1393,6 +1394,7 @@ static void pause_wait(void)
     int have = 0, x = 0, y = 0;
     u32 next = 0;
     g_feed_cut = 0;
+    musya_dirsl_now_close();                                /* WID_TEXT_PAUSE: WIDDIRSL_NOW_CLOSE */
     if (g_adv_pending) { g_adv_pending = 0; return; }       /* a press made during the smooth scroll already answered this pause */
     if (w->open) {
         const WinDef *d = wdef(w);
@@ -1509,7 +1511,7 @@ static void slc_draw(char items[][SLC_ITEM], int n, int sel, int x, int y, int w
  * (on the PSP it toggles between the P.M.D. FM synth and General MIDI through sceSasCore; on other targets only the
  * FM synth exists, so the row just says so), logging on/off (pm2_log.txt and the perf lines), Back. Every change is
  * saved to PM2PORT.CFG (settings.h). */
-enum { SR_MUSIC, SR_UNITS, SR_FILTER, SR_SOFTEN, SR_LOG, SR_BACK, SR_SCROLL };
+enum { SR_MUSIC, SR_UNITS, SR_FILTER, SR_SOFTEN, SR_LOG, SR_BACK, SR_SCROLL, SR_BANK };
 #ifdef PSP
 #define FILTER_MODES FLT_COUNT              /* nearest, bilinear, box 2x2, blend, Catmull-Rom */
 #else
@@ -1523,28 +1525,43 @@ static int set_has_soften(void) {
     return 0;
 #endif
 }
-static int set_rows(void) { return 6 + set_has_soften(); }
+/* The Sound bank row exists only while the music is General MIDI. */
+static int g_set_gm;                       /* the Music row's choice while the window is open (applied when it is left) */
+static int set_has_bank(void) { return g_set_gm; }
 static int set_kind(int i)
 {
-    /* Music, Units, Filtering, [Softness], Text scroll, Logging, Back */
-    if (i < 3) { static const int K[] = { SR_MUSIC, SR_UNITS, SR_FILTER }; return K[i]; }
-    if (set_has_soften()) { static const int K[] = { SR_SOFTEN, SR_SCROLL, SR_LOG, SR_BACK }; return K[i - 3]; }
-    { static const int K[] = { SR_SCROLL, SR_LOG, SR_BACK }; return K[i - 3]; }
+    /* Music, [Sound bank], Units, Filtering, [Softness], Text scroll, Logging, Back */
+    int k[9], n = 0;
+    k[n++] = SR_MUSIC;
+    if (set_has_bank()) k[n++] = SR_BANK;
+    k[n++] = SR_UNITS;
+    k[n++] = SR_FILTER;
+    if (set_has_soften()) k[n++] = SR_SOFTEN;
+    k[n++] = SR_SCROLL;
+    k[n++] = SR_LOG;
+    k[n++] = SR_BACK;
+    return k[i];
 }
+static int set_rows(void) { return 6 + set_has_soften() + set_has_bank(); }
 #ifdef PSP
-#define SET_MAXROWS 7
+#define SET_MAXROWS 8
 #else
-#define SET_MAXROWS 6
+#define SET_MAXROWS 7
 #endif
 static const char *set_music_text(void)
 {
-    return music_mode() == MUSIC_SAS ? "Music: General MIDI (PSP SAS)" : "Music: P.M.D. FM synth";
+#ifdef PSP
+    return g_set_gm ? "Music: General MIDI (PSP SAS)" : "Music: P.M.D. FM synth";
+#else
+    return g_set_gm ? "Music: General MIDI" : "Music: P.M.D. FM synth";
+#endif
 }
 
 static const char *set_row_text(int kind)
 {
     switch (kind) {
     case SR_MUSIC:  return set_music_text();
+    case SR_BANK:   return g_set.bank ? "Sound bank: Merlin Gold" : "Sound bank: TimGM6mb";
     case SR_UNITS:  return g_set.imperial ? "Units: Imperial (ft, lb)" : "Units: Metric (cm, kg)";
     case SR_FILTER:
         switch (g_set.filter) {
@@ -1575,11 +1592,25 @@ static void settings_draw(int sel, int x, int y, int w, int h)
         gfx_box_xor(x + 8, y + 16 + (sel + 1) * SLC_PITCH, x + w - 9, y + 16 + (sel + 1) * SLC_PITCH + SLC_PITCH - 2, 15);
 }
 
+/* The sound bank is read from storage and the backend restarted: the game stands still for a moment (seconds on the PSP). Say so first. */
+static void settings_busy(int x, int y, int w, const char *what)
+{
+    int h = 3 * SLC_PITCH + 30;
+    if (g_setback) gfx_put(g_setback, x, y, 0);
+    wingrp_frame_gold(x / 8, y, w / 8, h);
+    wingrp_text_or_col(x + 10, y + SLC_ROW0, what, 15);
+    wingrp_text_or_col(x + 10, y + SLC_ROW0 + SLC_PITCH, "The game stops for a few", 15);
+    wingrp_text_or_col(x + 10, y + SLC_ROW0 + 2 * SLC_PITCH, "seconds. Please wait.", 15);
+    plat_frame(); plat_frame();                 /* make sure the message is on the screen before the freeze */
+}
+
 static void settings_menu(void)
 {
     const char *longest = "Music: General MIDI (PSP SAS)";
     int w = ((gfx_text_w(longest) + 10 + 12 + 7) / 8) * 8, h = (SET_MAXROWS + 1) * SLC_PITCH + 30;
     int x = ((GFX_W - w) / 2) & ~7, y = 110, sel = 0, done = 0, g_ssnap = -1;
+    int loaded = g_set.bank;                    /* the bank the GM backend has loaded (the Music and Sound bank rows only pick; applied on leaving) */
+    g_set_gm = music_mode() == MUSIC_GM;
     Pat back;
     memset(&back, 0, sizeof(back));
     gfx_get(&back, x, y, w, h);
@@ -1603,8 +1634,12 @@ static void settings_menu(void)
         if (e & PM2_BTN_DOWN) { sel = (sel + 1) % set_rows();            settings_draw(sel, x, y, w, h); }
         kind = set_kind(sel);
         flip = (e & (PM2_BTN_LEFT | PM2_BTN_RIGHT | PM2_BTN_CIRCLE)) != 0;
-        if (kind == SR_MUSIC && flip && music_sas_available()) {
-            music_set_mode(music_mode() == MUSIC_SAS ? MUSIC_FM : MUSIC_SAS);
+        if (kind == SR_MUSIC && flip && music_gm_available()) {
+            g_set_gm = !g_set_gm;               /* only the choice; nothing is loaded until the window is left */
+            settings_draw(sel, x, y, w, h);   /* the Sound bank row below appears or goes; the highlight stays on Music (row 0) */
+        } else if (kind == SR_BANK && flip) {              /* only the choice; the bank is loaded when the window is left */
+            g_set.bank = !g_set.bank;
+            settings_save();
             settings_draw(sel, x, y, w, h);
         } else if (kind == SR_UNITS && flip) {
             g_set.imperial = !g_set.imperial;
@@ -1638,6 +1673,19 @@ static void settings_menu(void)
         if (e & PM2_BTN_CROSS) done = 1;
         if (e & PM2_BTN_START) g_skip = 1;
     }
+    if (g_set_gm && music_mode() != MUSIC_GM) {                  /* leaving with General MIDI chosen: loads the bank */
+        settings_busy(x, y, w, "Loading sound bank.");
+        music_set_mode(MUSIC_GM);                                /* falls back to FM itself when the bank is missing */
+    } else if (!g_set_gm && music_mode() == MUSIC_GM) {
+        music_set_mode(MUSIC_FM);
+    } else if (g_set_gm && loaded != g_set.bank) {               /* leaving with another bank chosen */
+        settings_busy(x, y, w, "Loading sound bank.");
+        if (music_reload_bank() != 0) {                          /* files missing: back to the old bank, else FM */
+            g_set.bank = loaded;
+            settings_save();
+            if (music_reload_bank() != 0) music_set_mode(MUSIC_FM);
+        }
+    }
     g_setback = NULL;
     gfx_put(&back, x, y, 0);
     pat_free(&back);
@@ -1656,9 +1704,20 @@ static const char *debug_menu(void)
 {
     static const char *const SCR[2] = { "TEST", "TEST02" };
     int r;
-    R_SI = (s16)bb_str_temp("TEST: developer menu,TEST02: debug shop");
-    slc_run(1);
-    r = (s16)R_DX;
+    for (;;) {
+#ifdef PSP
+        /* third row (PSP only, a port addition): the Settings window, which holds the filtering method and the audio backend (FM / SAS) */
+        R_SI = (s16)bb_str_temp("TEST: developer menu,TEST02: debug shop,Settings: filtering / audio");
+#else
+        R_SI = (s16)bb_str_temp("TEST: developer menu,TEST02: debug shop");
+#endif
+        slc_run(1);
+        r = (s16)R_DX;
+#ifdef PSP
+        if (r == 2) { settings_menu(); continue; }
+#endif
+        break;
+    }
     return (r >= 0 && r < 2) ? SCR[r] : NULL;
 }
 

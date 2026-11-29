@@ -29,3 +29,11 @@ The generic target builds against SDL2 (zlib license, https://libsdl.org). It is
 ## TimGM6mb SoundFont (PSP General MIDI music option)
 
 `data/PM2GM.PHD` and `data/PM2GM.PBD` are converted from `TimGM6mb.sf2`, Copyright 2004 Tim Brechbill and 2010 David Bolton, licensed under the GNU General Public License version 2 (upstream: https://github.com/musescore/musescore-old, also packaged by Debian as timgm6mb-soundfont). The upstream notes say some samples were made by the author and the others are public domain or GPL. The bank files are a derived work of that SoundFont and is distributed under the GPL-2; the full license text is at https://www.gnu.org/licenses/old-licenses/gpl-2.0.html. `tools/sf2_to_phd.py` is the converter that produced it (written for this project, MIT like the other new tools; it was run once and is not needed to build or play).
+
+## Merlin Gold SoundFont (optional second General MIDI bank, on trial)
+
+`data/PM2GM2.PHD` / `PM2GM2.PBD` are converted from `merlin_gold.sf2` (supplied by the project owner; only the programs and keys the songs play are packed, `tools/sf2_to_phd.py --used`). Chosen in Settings, "Sound bank". The author and licence are not recorded yet; fill them in before distributing. The bank is kept only until the owner decides between it and TimGM6mb.
+
+## Browser build (WebAssembly)
+
+`pm2.wasm` is built with clang and linked with wasi-libc from wasi-sdk (https://github.com/WebAssembly/wasi-sdk), then rewritten by binaryen's `wasm-opt --asyncify` (https://github.com/WebAssembly/binaryen, Apache-2.0). wasi-libc is Apache-2.0 with LLVM exception, with musl-derived (MIT) and other permissive parts; the licence files are in the wasi-sdk download (`share/wasi-sysroot/share/misc`, `share/doc`). Both tools are downloaded by `./build.sh web` into `.toolchain/` and are not part of this repository.

@@ -811,6 +811,51 @@ static void efc_block(float *mix)
     if (!p->active && !p->v.on) g_efc_on = 0;
 }
 
+/* SAS backend (PSP): the General MIDI music has no effect channel, so the SAS thread asks this synth for the effect
+ * part only and adds it to its own output (pmd_effect_add). Deviation: the PC-98 driver plays effects on the FM chip
+ * beside the song; here they are a second source over the SAS mix, and the SAS output volume (music fade) scales both. */
+static volatile int g_efc_ext;
+static void tables_init(void);
+static void tables_init_once(void)
+{
+    static int done;
+    if (!done) { tables_init(); done = 1; }
+}
+
+void pmd_effect_external(int on)
+{
+    if (on) { tables_init_once(); }
+    g_efc_ext = on;
+}
+
+int pmd_effect_busy(void) { return g_efc_ext && (g_efc_on || g_efc_req); }
+
+/* frames of interleaved stereo s16 at PMD_RATE; frames must be a multiple of 8 (SAS grain sizes are) */
+void pmd_effect_add(s16 *io, int frames)
+{
+    int i, j;
+    float emix[SUB];
+    if (!g_efc_ext) return;
+    if (g_efc_req) { int e = g_efc_req - 1; g_efc_req = 0; efc_start(e); }
+    for (i = 0; i + SUB <= frames; i += SUB) {
+        if (!g_efc_on) break;
+        for (j = 0; j < SUB; j++) emix[j] = 0.0f;
+        efc_block(emix);
+        for (j = 0; j < SUB; j++) {
+            int k = 2 * (i + j);
+            float m = emix[j] * 0.29f;
+            int v;
+            if (m > 1.0f) m = 1.0f;
+            if (m < -1.0f) m = -1.0f;
+            v = io[k] + (int)(m * 30000.0f);
+            if (v > 32767) v = 32767;
+            if (v < -32768) v = -32768;
+            io[k] = (s16)v;
+            io[k + 1] = (s16)v;
+        }
+    }
+}
+
 /* ------------------------------------------------------------------ audio thread and mailbox */
 
 enum { REQ_NONE = 0, REQ_PLAY, REQ_STOP, REQ_FADE };
@@ -924,15 +969,20 @@ static int post(int req, u8 *data, int size, int id)
     return 0;
 }
 
-void pmd_init(void)
+static void tables_init(void)
 {
     int i;
-    if (g_started) return;
     for (i = 0; i < 1024; i++) g_sin[i] = sinf(6.28318530718f * (float)i / 1024.0f);
     for (i = 0; i < ATT_MAX; i++) g_amp[i] = powf(10.0f, -((float)i * 0.1875f) / 20.0f);
     g_amp[ATT_MAX] = 0.0f;
     g_am = 0.0f;
     g_vibf = 1.0f;
+}
+
+void pmd_init(void)
+{
+    if (g_started) return;
+    tables_init();
     if (plat_audio_open() == 0) g_started = 1;
 }
 
@@ -980,7 +1030,7 @@ void pmd_fade(void)
 void pmd_effect(int n)
 {
     int tries;
-    if (!pmd_enabled() || !efc_load()) return;
+    if ((!pmd_enabled() && !g_efc_ext) || !efc_load()) return;
     PERF_ENTER(PF_AUDIO_SYNC);
     for (tries = 0; tries < 200 && g_efc_req != 0; tries++) plat_sleep_us(2000);
     PERF_LEAVE();

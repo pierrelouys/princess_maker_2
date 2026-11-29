@@ -107,7 +107,7 @@ The project now builds two ways from one shared game core:
 - `psp/` native PSP target: `psp/Makefile`, `psp/src/platform_psp.c` (GU video, pad, timing, exit callback, sceAudio
   thread, folder listing) and `psp/src/log_psp.c`. PSP-only code in shared files is behind `#ifdef PSP`
   (`main.c` module info only).
-- `sdl/` generic target (SDL2; Windows 10 first, Android and others later): `sdl/platform_sdl.c`, `sdl/log_sdl.c`,
+- generic target (SDL2; Windows 10 first, Android and others later): `src/platform_sdl.c`, `src/log_sdl.c`,
   built through `CMakeLists.txt`.
 - `build.sh` / `build.bat` build both. The split and the SDL target are not compiled yet. See `docs/targets.md`.
 - The seam is `src/platform.h`. New there: `PM2_BTN_*` button bits (same values as the PSP ones),
@@ -124,7 +124,7 @@ The project now builds two ways from one shared game core:
 - `gfx.c`     640x400 16-colour indexed screen, put/get/box/text, HSB palette records -> RGB, fade level.
                Font: 8x8 ASCII table found inside PM2.EXE, drawn 8x16 (stand-in; not confirmed as the in-game font).
 - `platform_psp.c` (psp/src) PSP GU output (two 320x400 T8 textures + shared CLUT), pad, timing, exit callback, audio thread.
-- `platform_sdl.c` (sdl/) SDL2 window with the 640x400 screen as one streaming texture, keyboard and game controller, 60 Hz pacing, audio callback.
+- `platform_sdl.c` (src/) SDL2 window with the 640x400 screen as one streaming texture, keyboard and game controller, 60 Hz pacing, audio callback.
 - `symtab.c`  Builtin symbol table read from PM2.EXE (English build has 327 names; data vs code by segment).
 - `bb.h`      Interpreter interface.
 

@@ -1,6 +1,6 @@
 @echo off
 rem Windows front end for build.sh: runs it inside MSYS2's MINGW64 shell.
-rem   build.bat          build.bat win          build.bat clean
+rem   build.bat          build.bat win          build.bat web          build.bat clean
 rem One-time setup: install MSYS2 (https://www.msys2.org), then in a MSYS2 MINGW64 shell run
 rem   pacman -S --needed mingw-w64-x86_64-gcc mingw-w64-x86_64-cmake mingw-w64-x86_64-ninja mingw-w64-x86_64-SDL2
 rem The PSP target needs the PSPDEV toolchain, which is not available this way; build it from WSL or Linux.
