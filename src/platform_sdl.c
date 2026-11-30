@@ -4,7 +4,7 @@
  *
  * Keys (the original's, KOSO2/VPCKEYBO.ASM and VPCKYLC.ASM): arrows or numpad 8 4 6 2 = D-pad; Z / Space / Enter / Del = CIRCLE
  *       (left button, choose); X / Page Down = CROSS (right button, cancel); numpad + / ; / Esc = START (PLUS / ESC, skip).
- *       F1 = SELECT (debug menu, this port only). F11 or Alt+Enter = full screen.
+ *       Tab held = fast forward (TEMPORARY debug aid, src/fastfwd.h, remove later). F1 = SELECT (debug menu, this port only). F11 or Alt+Enter = full screen.
  * Mouse: left button = CIRCLE, right button = CROSS (as the original); the pointer picks keys on the name entry screen.
  * Name entry: typing letters, Enter = Done, Esc = cancel (plat_text_mode).
  * Game controller: D-pad, B = CIRCLE, A = CROSS, Y = TRIANGLE, X = SQUARE, shoulders, Start, Back = SELECT.
@@ -18,6 +18,7 @@
 #include "log.h"
 #include "pointer.h"
 #include "settings.h"
+#include "fastfwd.h"            /* fastfwd: temporary, see fastfwd.h */
 
 #include <SDL.h>
 #include <dirent.h>
@@ -55,7 +56,7 @@ u32 plat_time_us(void) { return (u32)now_us(); }
 
 void plat_sleep_us(u32 us) { SDL_Delay((Uint32)((us + 999u) / 1000u)); }
 
-u32 plat_ticks60(void) { return (u32)(((now_us() - g_start_us) * 60u) / 1000000u); }
+u32 plat_ticks60(void) { return (u32)((fastfwd_us(now_us() - g_start_us) * 60u) / 1000000u); }   /* fastfwd */
 
 /* ------------------------------------------------------------------ input */
 
@@ -193,6 +194,7 @@ static void pump(void)
             SDL_Keycode k = e.key.keysym.sym;
             u32 b;
             if (e.key.repeat) break;
+            if (k == SDLK_TAB) { g_ff = 1; break; }                 /* fastfwd: hold Tab, temporary */
             if (k == SDLK_F11 || (k == SDLK_RETURN && (e.key.keysym.mod & KMOD_ALT))) { toggle_full(); break; }
             b = key_btn(k, g_text_mode);
             g_kb |= b;
@@ -201,6 +203,7 @@ static void pump(void)
             break;
         }
         case SDL_KEYUP:
+            if (e.key.keysym.sym == SDLK_TAB) g_ff = 0;             /* fastfwd */
             g_kb &= ~(key_btn(e.key.keysym.sym, 0) | key_btn(e.key.keysym.sym, 1));
             break;
         case SDL_TEXTINPUT: {
@@ -307,10 +310,11 @@ void plat_frame(void)
 {
     Uint64 t;
     pump();
+    if (g_ff) g_edge |= PM2_BTN_CIRCLE | PM2_BTN_START;   /* fastfwd: Tab also answers every button wait (@P, WAIT1XX) */
     pointer_poll();
     if (gfx_dirty) present();
     t = now_us();
-    if (g_last_frame_us && t - g_last_frame_us < FRAME_US) {
+    if (!g_ff && g_last_frame_us && t - g_last_frame_us < FRAME_US) {   /* fastfwd: no frame wait while Tab is held */
         Uint64 rem = FRAME_US - (t - g_last_frame_us);
         if (rem >= 1000) SDL_Delay((Uint32)(rem / 1000));
     }

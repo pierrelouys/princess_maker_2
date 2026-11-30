@@ -10,7 +10,7 @@
  * 10 set transfer offset/size x,y,sx,sy 11 load picture into bank           12 add-load patterns into bank
  * 13 pattern put from bank (masked)     14 open without frame               15 copy rect inside the plane
  * 16 open at location x,y (no save)     17 pattern put from bank, offset by the record origin
- * Types: 0 small (40x128 bytes/px at 4,200), 1 large (54x180 at 13,64), 2 large2 (same, picture base y 30).
+ * Types: 0 small (40x128 bytes/px at 4,200), 1 large (54x180 at 13,54), 2 large2 (same, picture base y 30).
  * Units: x in 8 pixel columns, y in pixels. Plane A (type 0) and plane B (types 1, 2) are separate.
  *
  * Deviations: the planes are 640x400 (the originals are 42 and 60 bytes wide); the corner ornaments of the frame are not
@@ -32,7 +32,9 @@
 
 enum { NTYPE = 3, BACK2_BANK = 6, ANIME_BANK = 0 };
 
-static const int TBLXP[NTYPE] = { 4, 13, 13 },   TBLYP[NTYPE] = { 200, 64, 64 };
+/* TBLYP: the DOS PM2.EXE table (file offset 0x1b1d8: 200, 54, 54) has y 54 for the large windows, the PC-98 source (WIDANIME.ASM) 64.
+ * The English build is followed; 64 put the picture 10 px too low inside its frame (SSBATL arena). */
+static const int TBLXP[NTYPE] = { 4, 13, 13 },   TBLYP[NTYPE] = { 200, 54, 54 };
 static const int TBLXL[NTYPE] = { 40, 54, 54 },  TBLYL[NTYPE] = { 128, 180, 180 };
 static const int TBL_BSY1[NTYPE] = { 0, 0, 30 }, TBL_BSY2[NTYPE] = { 200, 0, 0 };
 static const int TBL_WBG[NTYPE] = { 2, 2, 2 },   TBL_WCPY[NTYPE] = { 2, 2, 2 };
@@ -112,7 +114,10 @@ static void put_bg(void)
     clip[0] = (g_bx1 + g_movx) * 8;               clip[1] = g_by1 + g_movy;
     clip[2] = (g_bx1 + g_movx + g_movsx) * 8 - 1; clip[3] = g_by1 + g_movy + g_movsy - 1;
     prims_select_bank(g_loadbank);
-    put_plane(p, (g_bx1 + g_movx) * 8, g_by1 + g_movy, 0, clip);
+    /* PUTBG (WIDANIME.ASM): the strip (MOVOFS, MOVSIZ) is a view clip; the picture itself stays at the picture base. The source passes
+     * BASE + MOVOFS to PT_PATTERN_PUT, but the DOS screen of SSBATL (the strip 0,97,54,80 put by ANIME_FIRST_PUT / ANIME_BG_CHAR) shows
+     * the arena unshifted, while putting the picture at BASE + MOVOFS drew a second copy of its top part (the doubled throne). */
+    put_plane(p, g_bx1 * 8, g_by1, 0, clip);
     wait_since(t0, g_wbg);
 }
 

@@ -151,12 +151,13 @@ static void p_PTLD(void)  { bank_clear(cur_bank()); load_pt1(cur_bank(), bb_str(
 static void p_PTLA(void)  { load_pt1(cur_bank(), bb_str((u16)R_SI)); }
 static void p_PTCLR(void) { bank_clear(cur_bank()); }
 
-/* PTGT(x,y,xl,yl): copy a screen rectangle (x, xl in byte columns) into the bank as record 0 */
+/* PTGT(x,y,xl,yl) = PP_PTGT (BBCTOOL3.ASM) -> C1PATGTA: copy a screen rectangle (x, xl in byte columns) into the bank as a NEW
+ * record. It does not clear the bank (that is PTCLR): FACEOPEN of SSBATL / SSEV022 / SSEV023 does PTCLR, then PTGT twice (left and
+ * right face area) and FACECLOSE puts records 0 and 1 back. Clearing here lost record 0, so the left portrait was never erased. */
 static void p_PTGT(void)
 {
     Pat p;
     loadscr_release();
-    bank_clear(cur_bank());
     if (gfx_get(&p, R_AX * 8, R_BX, R_CX * 8, R_DX) == 0)
         if (bank_add_pat(cur_bank(), &p)) pat_free(&p);
 }
@@ -353,8 +354,16 @@ static void p_PIC(void)
         if (R_BX == 0) gfx_palette_entry(R_CX & 15, R_DX, R_SI, R_DI);
         else bb_note_unimplemented("PIC(20):table");
         break;
-    case 14:    /* PICTUR_14N only sets WD_GIRL_AGE / WD_FACE_GIRL and builds the face file name; nothing is drawn here */
+    case 14: {  /* PICTUR_14N: BX age, CX face -> PT_FACE_GIRL_FLNM: SI = file name FACE10x (age up to 13) / FACE14x, x = 'A' + face.
+                 * Nothing is drawn; the script's next PTLA loads SI (SSBATL / SSEV022 FACEOPEN), so without SI it loaded the
+                 * opponent's face a second time. */
+        char fn[16];
+        int fc = (s16)R_CX;
+        if (fc < 0 || fc > 25) fc = 0;
+        snprintf(fn, sizeof(fn), "%s%c", (s16)R_BX > 13 ? "FACE14" : "FACE10", 'A' + fc);
+        R_SI = bb_str_perm(fn);
         break;
+    }
     default:
         break;
     }
@@ -860,7 +869,13 @@ static const WinDef WDEF[NWIN] = {
     { 31, 282, 17, 120, 1, 50, 290, 14, 120, 1,  8, 15, 104, 14, 4, 22 },  /* 9  small daughter */
     {  4, 275, 39, 100, 0, 39, 275, 14, 120, 1,  8, 37,  84, 36, 4, 22 },  /* 10 explanation 2 */
     { 31, 282, 31, 120, 1, 64, 270, 14, 156, 1,  8, 29, 104, 28, 5, 22 },  /* 11 guardian star */
-    { 28, 284, 24,  98, 0,  0,   0,  0,   0, 0,  2, 24,  82, 22, 4, 22 },  /* 12 tournament */
+    /* 12 tournament. PM2.EXE TEXT_STYLE_12 (file offset 0x1adbe, table checked through the style pointer table at 0x1ac4c) says locate
+     * 28, 318; the PC-98 source 28, 286. Neither reproduces the DOS screen: measured on the DOS screenshot against the same SSTEXT frame
+     * (put by SSBATL FRAME_OPEN at 25 x 290, which matches the port pixel for pixel), the first glyph column is 232 (column 29) and the
+     * first line is 8 px above 318 (origin 310, so the 4 lines sit centred in the cream: 310..392 of the 302..400 interior). Used here:
+     * column 28 + 1, y 308 + 2. NOT resolved: which code of the DOS build moves it (WID_TEXT_OPEN / TK1CHR / CHARPUT / VTXPOR read, none adds
+     * it); measured value, not a table value. Fill box 23 columns so it stays inside the saved area (28 .. 52). */
+    { 28, 308, 24,  98, 0,  0,   0,  0,   0, 0,  1, 23,  82, 22, 4, 22 },  /* 12 tournament */
     { 18,  30, 31, 120, 1,  4,  38, 14, 120, 1,  8, 29, 104, 28, 5, 22 },  /* 13 ending 1 */
     { 18, 160, 31, 120, 1,  4, 168, 14, 120, 1,  8, 29, 104, 28, 5, 22 },  /* 14 ending 2 */
     { 31, 262, 31, 120, 1, 64, 270, 14, 120, 1,  8, 29, 104, 28, 5, 22 },  /* 15 ending 3 */
@@ -957,6 +972,19 @@ static void win_checker(int xc, int y, int wc, int h)
     gfx_checker(xc * 8, y, (xc + wc) * 8 - 1, y + h - 1, 0, 4);
 }
 
+/* TEXT_STYLE_nn of WIDTEXT.ASM: "character color" and "back color" (0 = brown checker, 1 = black, 2 = cream). Types 12, 16, 17 and 18
+ * (the tournament windows) are the ones with colour 0 on cream; TEXT_CLEAR / TEXT_SCROLL then call WID_FLAME_TEXT_COL_BOX with
+ * CX = 1 (JI_TEXT_COLOR = BOXPAL: a plain box of palette colour 1) instead of WID_FLAME_TEXT_BOX (the checker). */
+static int win_back_cream(int t) { return t == 12 || (t >= 16 && t <= 18); }
+
+static void win_text_box(const Win *w, int y, int h)
+{
+    const WinDef *d = wdef(w);
+    int xc = w->xb + w->tox;
+    if (win_back_cream((int)(w - g_win))) gfx_box(xc * 8, y, (xc + d->tw) * 8 - 1, y + h - 1, 1);
+    else win_checker(xc, y, d->tw, h);
+}
+
 /* PT_MINI_FRAME: FRMnn (mask 0) or SSFACE / SSTEXT2 (mask 1, MASK_PTX) put at column xc, pixel y */
 static Bank g_frmbank;
 static void win_mini_frame(const char *name, int mask, int xc, int y)
@@ -993,7 +1021,7 @@ static void win_clear_text(Win *w)
 {
     const WinDef *d = wdef(w);
     int x = win_tx(w), y = win_ty(w);
-    win_checker(w->xb + w->tox, y, d->tw, d->th);          /* TEXT_CLEAR: WID_FLAME_TEXT_BOX */
+    win_text_box(w, y, d->th);                              /* TEXT_CLEAR: WID_FLAME_TEXT_BOX / _COL_BOX */
     w->cx = 0; w->cy = 0; w->soft = 0; w->wn = 0;
     g_feed_cut = 0;
     txfeed_count_reset();                   /* TKTCLR */
@@ -1008,7 +1036,7 @@ static void win_scroll_move(Win *w, int px)
     const WinDef *d = wdef(w);
     int x = win_tx(w), y = win_ty(w), wpx = d->tw * 8;
     if (d->th > px) gfx_copy(GFX_CUR, x, y + px, GFX_CUR, x, y, wpx, d->th - px);
-    win_checker(w->xb + w->tox, y + d->th - px, d->tw, px);   /* TEXT_SCROLL: WID_FLAME_TEXT_BOX */
+    win_text_box(w, y + d->th - px, px);                      /* TEXT_SCROLL: WID_FLAME_TEXT_BOX / _COL_BOX */
 }
 
 static void win_scroll(Win *w)
@@ -1067,7 +1095,7 @@ static void win_draw_chars(Win *w, const char *s, int n)
         win_lazy_scroll(w);
         fw = feed_start((int)(w - g_win), &end);
         t[0] = s[i]; t[1] = 0;
-        gfx_text(win_tx(w) + w->cx * 8, win_ty(w) + w->cy * d->step, t, WIN_TEXT, 0);
+        gfx_text(win_tx(w) + w->cx * 8, win_ty(w) + w->cy * d->step, t, win_back_cream((int)(w - g_win)) ? 0 : WIN_TEXT, 0);   /* CHR_COLOR of TEXT_STYLE_nn */
         w->cx++;
         if (fw) feed_wait(end);
     }
@@ -1219,7 +1247,7 @@ static void p_TXOPEN(void)
      * "Oh no!", the map is redrawn by WWMUSYA(8,2) / WWIVENT, then TXOPEN(2) again); returning here left the box unpainted. */
     pat_free(&w->back);
     pat_free(&w->fback);
-    gfx_get(&w->back, w->xb * 8, w->y, d->xl * 8, d->yl);
+    gfx_get(&w->back, w->xb * 8, w->y, d->xl * 8, (w->y + d->yl > GFX_H) ? GFX_H - w->y : d->yl);   /* window 12 now reaches below the screen */
     if (win_can_face(w) && w->fpos) gfx_get(&w->fback, w->fbx * 8, w->fby, d->xfl * 8, d->yfl);
     w->open = 1;
     win_paint_frame(w);

@@ -623,7 +623,14 @@ static void p_GR_F(void)
     case 5: win_graph((s16)R_BX, (s16)R_CX, 0); break;                             /* no frame */
     case 6: {                                                                      /* name without frame: shadow lines are colour 0, OR draws nothing */
         loadscr_release();
-        text_or(cget(&GX, 0) * 8, cget(&GY, 0), bb_str((u16)R_SI), TXT);
+        /* WIDGR_NAME_NOFRM: VTXPOR in colour 0 at y + 2 and y + 1 (the dark shadow), then colour 15 at y. The English build has no
+         * planes, so these are plain glyph writes: colour 0 is drawn dark, not OR-ed away (OR with 0 left white on the pale bar). */
+        { const char *nm = bb_str((u16)R_SI);
+          int nx = cget(&GX, 0) * 8, ny = cget(&GY, 0);
+          if (!nm) break;
+          gfx_text(nx, ny + 2, nm, 0, 0);
+          gfx_text(nx, ny + 1, nm, 0, 0);
+          gfx_text(nx, ny, nm, 15, 0); }
         break; }
     default: break;
     }

@@ -351,7 +351,7 @@
 
   /* ---------------------------------------------------------------- input */
   var KEYS = { ArrowUp: 1, Numpad8: 1, ArrowDown: 2, Numpad2: 2, ArrowLeft: 3, Numpad4: 3, ArrowRight: 4, Numpad6: 4, Enter: 5, NumpadEnter: 5,
-               KeyZ: 6, Space: 7, Delete: 8, KeyX: 9, PageDown: 10, NumpadAdd: 11, Semicolon: 11, Escape: 12, F1: 13, Backspace: 14 };   /* ids of platform_web.c */
+               KeyZ: 6, Space: 7, Delete: 8, KeyX: 9, PageDown: 10, NumpadAdd: 11, Semicolon: 11, Escape: 12, F1: 13, Backspace: 14, Tab: 15 };   /* Tab = fast forward, TEMPORARY (src/fastfwd.h) */   /* ids of platform_web.c */
   var running = false;
   function key(id, down) { if (running) ex.web_key(id, down ? 1 : 0); }
   window.addEventListener('keydown', function (e) {

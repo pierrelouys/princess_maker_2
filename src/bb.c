@@ -10,6 +10,8 @@
 #include "fs.h"
 #include "platform.h"
 #include "log.h"
+
+const char *game_strvar(int word_addr);      /* game.c: text kept by STRCOPY in a script text buffer, or NULL */
 void prims_debug_hook(void);   /* prims.c: SELECT opens the debug menu */
 
 /* ------------------------------------------------------------------ strings */
@@ -641,6 +643,21 @@ static int define_stmt(Cur *c, int L)
         if (c->p < c->n && c->s[c->p] == ']') c->p++;
         if (size < 1) size = 1;
     }
+    /* .NAME="text" is a text buffer of that length in the original (STR_WORK of SSBATL); STRCOPY into it must not run over the next
+     * variables, so reserve the bytes. Cell 0 still holds the literal handle until a STRCOPY writes the text. */
+    if (size == 1) {
+        int q0 = c->p;
+        while (q0 < c->n && (c->s[q0] == ' ' || c->s[q0] == '\t')) q0++;
+        if (q0 + 1 < c->n && c->s[q0] == '=') {
+            q0++;
+            while (q0 < c->n && (c->s[q0] == ' ' || c->s[q0] == '\t')) q0++;
+            if (q0 < c->n && (c->s[q0] == '"' || c->s[q0] == '\'')) {
+                int ch0 = c->s[q0], q1 = q0 + 1;
+                while (q1 < c->n && c->s[q1] != ch0) q1++;
+                if (q1 - q0 - 1 > 2) size = (q1 - q0 - 1 + 2) / 2;
+            }
+        }
+    }
     if (apply) {
         if (g_uused + size > USER_WORDS || g_nuser >= USER_SYM_MAX) return -2;
         addr = BUILTIN_MAX + g_uused;
@@ -707,6 +724,18 @@ static int calc_stmt(Cur *c, const char *name)
             g_var[dst] = (s16)lit_add((const char *)c->s + c->p + 1, q - c->p - 1);
             c->p = (q < c->n) ? q + 1 : q;
             return 0;
+        }
+        if (dst == 4) {                 /* SI = TEXTBUF: SI is the buffer's address in the original; here a handle of its text (STR_N_SHORT) */
+            int save = c->p, a = -1, nx;
+            char sy2[32];
+            if (getsym(c, sy2, sizeof(sy2)) && !is_num(sy2)) a = parse_var(c, sy2);
+            skipsp(c);
+            nx = c->p < c->n ? c->s[c->p] : 0;
+            if (a >= 0 && nx != '+' && nx != '-' && nx != '*' && nx != '/') {
+                const char *t = game_strvar(a);
+                if (t) { g_var[dst] = (s16)bb_str_temp(t); return 0; }
+            }
+            c->p = save;
         }
         if (operand(c, &v)) return -1;
         acc = v;

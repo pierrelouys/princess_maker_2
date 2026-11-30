@@ -6,7 +6,7 @@
  * (events, audio, canvas), and rewinds.
  *
  * Input comes in through the exported web_* functions (called by pm2.js between frames); the keys are the SDL backend's:
- *   arrows or numpad 8 4 6 2 = D-pad; Z / Space / Enter / Del = CIRCLE; X / Page Down = CROSS; numpad + / ; / Esc = START; F1 = SELECT.
+ *   arrows or numpad 8 4 6 2 = D-pad; Z / Space / Enter / Del = CIRCLE; X / Page Down = CROSS; numpad + / ; / Esc = START; F1 = SELECT; Tab held = fast forward (temporary, src/fastfwd.h).
  * Mouse and touch: left button = CIRCLE, right button = CROSS. Gamepad (Gamepad API, in pm2.js) arrives as PM2_BTN_* bits.
  * Files: fopen() goes through pm2.js's file store (WASI calls); the game files are copied in by the page and kept in IndexedDB.
  */
@@ -19,6 +19,7 @@
 #include "log.h"
 #include "pointer.h"
 #include "settings.h"
+#include "fastfwd.h"            /* fastfwd: temporary, see fastfwd.h */
 
 #include <string.h>
 #include <stdlib.h>
@@ -54,7 +55,7 @@ static u64 now_us(void)
 }
 
 u32 plat_time_us(void) { return (u32)now_us(); }
-u32 plat_ticks60(void) { return (u32)(((now_us() - g_start_us) * 60u) / 1000000u); }
+u32 plat_ticks60(void) { return (u32)((fastfwd_us(now_us() - g_start_us) * 60u) / 1000000u); }   /* fastfwd */
 void plat_sleep_us(u32 us) { js_yield((int)((us + 999u) / 1000u)); }
 
 /* ------------------------------------------------------------------ input */
@@ -85,7 +86,7 @@ int plat_mouse(int *x, int *y)
 }
 
 /* key ids sent by pm2.js (KEYS there must list the same numbers) */
-enum { K_UP = 1, K_DOWN, K_LEFT, K_RIGHT, K_ENTER, K_Z, K_SPACE, K_DELETE, K_X, K_PAGEDOWN, K_PLUS, K_ESC, K_F1, K_BACKSPACE };
+enum { K_UP = 1, K_DOWN, K_LEFT, K_RIGHT, K_ENTER, K_Z, K_SPACE, K_DELETE, K_X, K_PAGEDOWN, K_PLUS, K_ESC, K_F1, K_BACKSPACE, K_TAB };
 
 static u32 key_btn(int k, int text)
 {
@@ -122,6 +123,7 @@ static u32 key_btn(int k, int text)
 
 WASM_EXPORT("web_key") void web_key(int id, int down)
 {
+    if (id == K_TAB) { g_ff = down ? 1 : 0; return; }          /* fastfwd: hold Tab, temporary (src/fastfwd.h) */
     if (down) {
         u32 b = key_btn(id, g_text_mode);
         g_kb |= b;
@@ -190,10 +192,11 @@ void plat_init(void)
 void plat_frame(void)
 {
     u64 t;
+    if (g_ff) g_edge |= PM2_BTN_CIRCLE | PM2_BTN_START;   /* fastfwd: Tab also answers every button wait (@P, WAIT1XX) */
     pointer_poll();
     if (gfx_dirty) present();
     t = now_us();
-    if (g_last_frame_us && t - g_last_frame_us < FRAME_US) js_yield((int)((FRAME_US - (t - g_last_frame_us)) / 1000u));
+    if (!g_ff && g_last_frame_us && t - g_last_frame_us < FRAME_US) js_yield((int)((FRAME_US - (t - g_last_frame_us)) / 1000u));
     else js_yield(0);                           /* always give the browser the thread once a frame: input events, audio, canvas */
     g_last_frame_us = now_us();
     if (g_frame_hook) g_frame_hook();
