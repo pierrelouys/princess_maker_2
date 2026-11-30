@@ -154,7 +154,7 @@ static void text_or(int x, int y, const char *s, int color)
 /* WID_GAWA with the checker fill (BASE_FLAME / WID_FLAME_GOLD): x in columns, wc columns wide, h pixels high */
 static void frame(int xc, int y, int wc, int h, const u8 c[4])
 {
-    int x1 = xc * 8, x2 = (xc + wc) * 8 - 1, vy1 = y, vy2 = y + h - 1, by = y + h - 7;
+    int x1 = xc * 8, x2 = (xc + wc) * 8 - 1, vy1 = y, vy2 = y + h - 1, by = y + h - 4;     /* WID_GAWA (WIDFREAM.ASM 2289): VY1 = y + 3 + h - (6 + 1) = y + h - 4, rows h-4..h-1 */
     checker(xc, y, xc + wc - 1, y + h - 1, COL_TEXT1, COL_TEXT2);
     hl(x1, x2, y,     1, c[3]);
     hl(x1, x2, y + 1, 1, c[0]);

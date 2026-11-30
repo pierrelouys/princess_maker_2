@@ -771,6 +771,19 @@ chain:
     return 0;
 }
 
+/* BBTX2BUF (KOSO/BBTEXT.ASM): a tab in the text is not copied into the edit buffer (BBTX2BUF_TAB only advances the read pointer),
+ * so the indentation of text inside IF blocks never reaches the printer (it was drawn as '?'). */
+static void edit_append_notab(const char *s, int n)
+{
+    int i, a = 0;
+    for (i = 0; i <= n; i++) {
+        if (i == n || s[i] == '\t') {
+            if (i > a) host_edit_append(s + a, i - a);
+            a = i + 1;
+        }
+    }
+}
+
 /* @G ... @@ : raw text into the edit buffer. Returns 0 and sets g_line/g_col after the @@. */
 static int capture(int L, int p)
 {
@@ -783,7 +796,7 @@ static int capture(int L, int p)
         if (found >= 0) {
             int j, blank = 1;
             for (j = col; j < found; j++) if (s[j] != ' ' && s[j] != '\t') { blank = 0; break; }
-            if (!blank) host_edit_append((const char *)s + col, found - col);
+            if (!blank) edit_append_notab((const char *)s + col, found - col);
             g_line = line; g_col = found + 2;
             return 0;
         }
@@ -791,7 +804,7 @@ static int capture(int L, int p)
             int j, blank = 1;
             for (j = col; j < n; j++) if (s[j] != ' ' && s[j] != '\t') { blank = 0; break; }
             if (!(first && blank)) {
-                host_edit_append((const char *)s + col, n - col);
+                edit_append_notab((const char *)s + col, n - col);
                 host_edit_append("\n", 1);
             }
         }
