@@ -28,6 +28,7 @@
 #include "musya.h"
 
 static void win_flush_all(void);     /* text windows: lay out a word that is still being collected */
+static void win_face_all(void);      /* text windows: draw a face frame that TXOPEN held back */
 
 /* ------------------------------------------------------------------ input and timing */
 
@@ -74,14 +75,12 @@ static void p567_tick(void)
 static void p567_on(void) { p567_set(); g_p567_t = plat_ticks60(); g_p567_on = 1; }
 static void p567_off(void) { g_p567_on = 0; }
 
-static void prims_debug_poll(void);
 static int g_adv_pending;   /* a press made during a smooth text scroll: the next @P pause is already answered */
 static void poll(void)
 {
     u32 e;
     p567_tick();
     plat_frame();
-    prims_debug_poll();
     e = plat_pressed();
     if (e & PM2_BTN_START) { g_skip = 1; g_start_n++; }
     if (e & (PM2_BTN_CROSS | PM2_BTN_CIRCLE)) g_ok = 1;
@@ -418,6 +417,13 @@ static void p_EDTX(void)
         snprintf(t, sizeof(t), "%d", R_BX);
         host_edit_append(t, (int)strlen(t));
         break;
+    case 6: {   /* EDTX(6,value): BBTX2PNT -> UNIT_S_S2KETA (UNITSTR.ASM), 123 -> "  1.23" (as TXS2KETA) */
+        char d[8];
+        snprintf(d, sizeof(d), "%05u", (unsigned)(u16)R_BX);
+        t[0] = d[0]; t[1] = d[1]; t[2] = d[2]; t[3] = '.'; t[4] = d[3]; t[5] = d[4]; t[6] = 0;
+        if (t[0] == '0') { t[0] = ' '; if (t[1] == '0') t[1] = ' '; }
+        host_edit_append(t, 6);
+    } break;
     case 5: {
         int i, n = 0;
         for (i = 0; i < g_edn; i++) if (g_ed[i] == '\n') n++;
@@ -827,6 +833,7 @@ static void p_LOAD(void)
 static void p_WAIT1(void)       /* wait for TIMER1 to run out */
 {
     win_flush_all();
+    win_face_all();
     /* WAIT1 (BBCTOOL3.ASM) loops on the timer alone: no key ends it. A stale START flag used to cut every wait short. */
     while (!timer_done()) poll();
 }
@@ -902,6 +909,7 @@ typedef struct {
     char word[WORD_MAX];    /* word being collected (words may span TXT/TXA calls) */
     int  wn;
     Pat  back, fback;       /* saved background: frame, face frame */
+    int  fpend;             /* types 16..18: the face frame is not drawn yet (TXOPEN waits for TXFACE, see p_TXOPEN) */
     Bank fbank;
 } Win;
 
@@ -1015,6 +1023,20 @@ static void win_paint_face(const Win *w)
     if (is_big(t)) win_mini_frame("SSFACE", 1, w->fbx, w->fby);
     else win_mini_frame(t == 11 ? "FRM02" : "FRM01", 0, w->fbx, w->fby);
     if (w->fbank.npat > 0) gfx_put(&w->fbank.pat[0], w->fx * 8, w->fy, 0);
+}
+
+/* Draw the face frame of a window whose frame TXOPEN held back (see p_TXOPEN), with the portrait bank it has now. */
+static void win_face_now(Win *w)
+{
+    if (!w->fpend) return;
+    w->fpend = 0;
+    if (w->open) win_paint_face(w);
+}
+
+static void win_face_all(void)
+{
+    int t;
+    for (t = 1; t < NWIN; t++) win_face_now(&g_win[t]);
 }
 
 static void win_clear_text(Win *w)
@@ -1250,8 +1272,18 @@ static void p_TXOPEN(void)
     gfx_get(&w->back, w->xb * 8, w->y, d->xl * 8, (w->y + d->yl > GFX_H) ? GFX_H - w->y : d->yl);   /* window 12 now reaches below the screen */
     if (win_can_face(w) && w->fpos) gfx_get(&w->fback, w->fbx * 8, w->fby, d->xfl * 8, d->yfl);
     w->open = 1;
+    /* WID_TEXT_OPEN paints the frame only (WID_FLAME_FACE / _FACEL / _FACES); the portrait is put by TXFACE. A window that
+     * was never closed (SSCOOK judges: TXOPEN(16) again for the next judge) must not show the face of the last TXFACE. The empty
+     * frame (black inside) is only a moment on the screen: the TXFACE that follows puts the portrait before any text is typed. */
+    bank_clear(&w->fbank);
     win_paint_frame(w);
-    win_paint_face(w);
+    /* Types 16..18 (SSCOOK judges, tournament): a text line printed between TXOPEN and TXFACE ("Judge A:") is typed at once, 2 ticks a
+     * character, and the empty SSFACE frame (opaque black inside) stood on the screen all that time. The original types with no feed
+     * wait, so the black frame never lasts there. The frame is therefore drawn with its portrait at TXFACE (win_face_now), or when
+     * the script pauses or waits first. */
+    w->fpend = 0;
+    if (is_big(t) && win_can_face(w) && w->fpos) w->fpend = 1;
+    else win_paint_face(w);
     w->cx = 0; w->cy = 0; w->soft = 0; w->wn = 0;
 }
 
@@ -1270,6 +1302,7 @@ static void p_TXCLOSE(void)
     pat_free(&w->fback);
     bank_clear(&w->fbank);
     w->open = 0;
+    w->fpend = 0;
     w->wn = 0;
 }
 
@@ -1291,7 +1324,8 @@ static void txface_name(const char *name)
     win_flush(w);
     bank_clear(&w->fbank);
     load_pt1(&w->fbank, name);
-    if (w->open) win_paint_face(w);
+    w->fpend = 0;
+    if (w->open) win_paint_face(w);       /* frame and portrait together (WID_TEXT_FACE, WIDTEXT.ASM 587) */
 }
 
 static void p_TXFACE(void) { txface_name(bb_str((u16)R_SI)); }
@@ -1418,6 +1452,7 @@ static void pause_cursor_put(int x0, int y0, int on)
 static void pause_wait(void)
 {
     Win *w = wcur();
+    win_face_now(w);
     Pat back;
     int have = 0, x = 0, y = 0;
     u32 next = 0;
@@ -1469,6 +1504,7 @@ void host_direct(int ch)
         break;
     case 'T':                /* WID_TEXT_TIMER: reading wait, from the characters shown since the last clear */
         win_flush(w);
+        win_face_now(w);
         feed_wait(plat_ticks60() + (u32)txfeed_reading_ticks());
         break;
     default:
@@ -1723,32 +1759,6 @@ static void settings_menu(void)
  * Result: ISLCT and DX = chosen index from 0. */
 static void slc_run(int allow_cancel);
 
-/* Debug menu, opened in game by SELECT (PSP) / F1 (SDL), see prims_debug_hook() below. Was a row of the title menu. The original's debug screens are the developer menu scripts TEST (the "Test,
- * Fortune Teller, Show faces, ..." menu; TEST04 / TEST05 / TEST02 hang off it) and TEST02 (the "Mad Eddy" debug shop:
- * give gold, internal parameters, event flags, skip month / year, choose tournament ...), both in TXTX.LBX; other scripts of
- * the original (KAIMONO, EEWORK) LOAD them the same way. Here the chosen script is simply loaded; the original menu text
- * is the script's own. Returns the script name, or NULL when cancelled. */
-static const char *debug_menu(void)
-{
-    static const char *const SCR[2] = { "TEST", "TEST02" };
-    int r;
-    for (;;) {
-#ifdef PSP
-        /* third row (PSP only, a port addition): the Settings window, which holds the filtering method and the audio backend (FM / SAS) */
-        R_SI = (s16)bb_str_temp("TEST: developer menu,TEST02: debug shop,Settings: filtering / audio");
-#else
-        R_SI = (s16)bb_str_temp("TEST: developer menu,TEST02: debug shop");
-#endif
-        slc_run(1);
-        r = (s16)R_DX;
-#ifdef PSP
-        if (r == 2) { settings_menu(); continue; }
-#endif
-        break;
-    }
-    return (r >= 0 && r < 2) ? SCR[r] : NULL;
-}
-
 static void slc_run(int allow_cancel)
 {
     char items[SLC_MAX][SLC_ITEM];
@@ -1822,35 +1832,6 @@ static void slc_run(int allow_cancel)
 
 static void p_SLCT(void)  { slc_run(1); }
 
-/* Debug menu from anywhere in the game. SELECT is sampled as a held button (plat_buttons) in every frame wait (poll) and between
- * script lines (bb_run), so the press is not lost to the code that consumes plat_pressed(). The menu itself opens only between
- * two script lines, never inside a primitive. Choosing TEST or TEST02 LOADs that script (the running one is abandoned, as
- * the scripts' own LOAD does; TEST returns to MAINLOOP); cancelling goes back to where the script was, with ISLCT / DX kept. */
-static int g_dbg_req, g_dbg_busy;
-static void prims_debug_poll(void)
-{
-    if (plat_debug_pressed()) g_dbg_req = 1;        /* latched by the platform where the pad / keyboard is read */
-}
-
-void prims_debug_hook(void)
-{
-    const Sym *is;
-    s16 keep_isl = 0, keep_dx, keep_si;
-    const char *dbg;
-    prims_debug_poll();
-    if (!g_dbg_req || g_dbg_busy) return;
-    g_dbg_req = 0;
-    g_dbg_busy = 1;
-    is = symtab_find("ISLCT");
-    if (is && is->is_data) keep_isl = g_var[is->addr];
-    keep_dx = R_DX; keep_si = R_SI;
-    dbg = debug_menu();
-    if (is && is->is_data) g_var[is->addr] = keep_isl;
-    R_DX = keep_dx; R_SI = keep_si;
-    if (dbg && load_ok(dbg)) bb_request_load(dbg);
-    g_dbg_busy = 0;
-}
-
 /* For musya.c, WWMUSYA(15, "a,b,c", flag): the same window as SLCT with the list taken from SI. Returns the chosen index from 0.
  * No cancel (the RPG select window of the original has none we know of; CROSS would otherwise end a pilgrimage by accident).
  * ISLCT and DX are left as they were: the original returns the answer in BX only. */
@@ -1912,7 +1893,6 @@ static const PrimEntry TABLE[] = {
 void prims_init(void)
 {
     memset(g_vv, 0, sizeof(g_vv));
-    plat_set_frame_hook(prims_debug_hook);      /* the debug menu opens from every frame wait, not only between script lines */
     win_init();
     g_skip = g_ok = 0;
     g_t1 = 0;

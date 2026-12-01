@@ -4,7 +4,7 @@
  *
  * Keys (the original's, KOSO2/VPCKEYBO.ASM and VPCKYLC.ASM): arrows or numpad 8 4 6 2 = D-pad; Z / Space / Enter / Del = CIRCLE
  *       (left button, choose); X / Page Down = CROSS (right button, cancel); numpad + / ; / Esc = START (PLUS / ESC, skip).
- *       Tab held = fast forward (TEMPORARY debug aid, src/fastfwd.h, remove later). F1 = SELECT (debug menu, this port only). F11 or Alt+Enter = full screen.
+ *       Tab held = fast forward (TEMPORARY debug aid, src/fastfwd.h, remove later). F11 or Alt+Enter = full screen.
  * Mouse: left button = CIRCLE, right button = CROSS (as the original); the pointer picks keys on the name entry screen.
  * Name entry: typing letters, Enter = Done, Esc = cancel (plat_text_mode).
  * Game controller: D-pad, B = CIRCLE, A = CROSS, Y = TRIANGLE, X = SQUARE, shoulders, Start, Back = SELECT.
@@ -33,10 +33,6 @@ static SDL_GameController *g_ctl;
 static SDL_AudioDeviceID   g_audio;
 
 static u32 g_kb, g_gp, g_edge, g_ms;
-static int g_dbg_latch;
-static void (*g_frame_hook)(void);
-int plat_debug_pressed(void) { int r = g_dbg_latch; g_dbg_latch = 0; return r; }
-void plat_set_frame_hook(void (*fn)(void)) { g_frame_hook = fn; }
 static Uint64 g_freq, g_base, g_start_us, g_last_frame_us, g_last_present_us;
 static int g_full;
 static u32 g_pix[GFX_W * GFX_H];
@@ -97,7 +93,6 @@ static u32 key_btn(SDL_Keycode k, int text)
         case SDLK_KP_ENTER:  return PM2_BTN_START;
         case SDLK_ESCAPE:    return PM2_BTN_TRIANGLE;
         case SDLK_BACKSPACE: return PM2_BTN_CROSS;
-        case SDLK_F1:        return PM2_BTN_SELECT;
         default:             return 0;
         }
     }
@@ -123,7 +118,6 @@ static u32 key_btn(SDL_Keycode k, int text)
     case SDLK_KP_PLUS:
     case SDLK_SEMICOLON:
     case SDLK_ESCAPE:    return PM2_BTN_START;
-    case SDLK_F1:        return PM2_BTN_SELECT;     /* debug menu (this port only) */
     default:             return 0;
     }
 }
@@ -199,7 +193,6 @@ static void pump(void)
             b = key_btn(k, g_text_mode);
             g_kb |= b;
             g_edge |= b;
-            if (b & PM2_BTN_SELECT) g_dbg_latch = 1;
             break;
         }
         case SDL_KEYUP:
@@ -240,7 +233,6 @@ static void pump(void)
             u32 b = pad_btn(e.cbutton.button);
             g_gp |= b;
             g_edge |= b;
-            if (b & PM2_BTN_SELECT) g_dbg_latch = 1;
             break;
         }
         case SDL_CONTROLLERBUTTONUP:
@@ -319,7 +311,6 @@ void plat_frame(void)
         if (rem >= 1000) SDL_Delay((Uint32)(rem / 1000));
     }
     g_last_frame_us = now_us();
-    if (g_frame_hook) g_frame_hook();
 }
 
 void plat_flush(void)

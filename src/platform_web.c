@@ -6,7 +6,7 @@
  * (events, audio, canvas), and rewinds.
  *
  * Input comes in through the exported web_* functions (called by pm2.js between frames); the keys are the SDL backend's:
- *   arrows or numpad 8 4 6 2 = D-pad; Z / Space / Enter / Del = CIRCLE; X / Page Down = CROSS; numpad + / ; / Esc = START; F1 = SELECT; Tab held = fast forward (temporary, src/fastfwd.h).
+ *   arrows or numpad 8 4 6 2 = D-pad; Z / Space / Enter / Del = CIRCLE; X / Page Down = CROSS; numpad + / ; / Esc = START; Tab held = fast forward (temporary, src/fastfwd.h).
  * Mouse and touch: left button = CIRCLE, right button = CROSS. Gamepad (Gamepad API, in pm2.js) arrives as PM2_BTN_* bits.
  * Files: fopen() goes through pm2.js's file store (WASI calls); the game files are copied in by the page and kept in IndexedDB.
  */
@@ -37,13 +37,9 @@ WASM_IMPORT("js_list_dir") int  js_list_dir(const char *path, char *buf, int cap
 #define FRAME_US 16667u
 
 static u32 g_kb, g_gp, g_edge, g_ms;
-static int g_dbg_latch;
-static void (*g_frame_hook)(void);
 static u64 g_start_us, g_last_frame_us, g_last_present_us;
 static u32 g_pix[GFX_W * GFX_H];
 
-int plat_debug_pressed(void) { int r = g_dbg_latch; g_dbg_latch = 0; return r; }
-void plat_set_frame_hook(void (*fn)(void)) { g_frame_hook = fn; }
 
 /* ------------------------------------------------------------------ time */
 
@@ -99,7 +95,6 @@ static u32 key_btn(int k, int text)
         case K_ENTER:     return PM2_BTN_START;
         case K_ESC:       return PM2_BTN_TRIANGLE;
         case K_BACKSPACE: return PM2_BTN_CROSS;
-        case K_F1:        return PM2_BTN_SELECT;
         default:          return 0;
         }
     }
@@ -116,7 +111,6 @@ static u32 key_btn(int k, int text)
     case K_PAGEDOWN:  return PM2_BTN_CROSS;
     case K_PLUS:
     case K_ESC:       return PM2_BTN_START;
-    case K_F1:        return PM2_BTN_SELECT;
     default:          return 0;
     }
 }
@@ -128,7 +122,6 @@ WASM_EXPORT("web_key") void web_key(int id, int down)
         u32 b = key_btn(id, g_text_mode);
         g_kb |= b;
         g_edge |= b;
-        if (b & PM2_BTN_SELECT) g_dbg_latch = 1;
     } else {
         g_kb &= ~(key_btn(id, 0) | key_btn(id, 1));
     }
@@ -158,7 +151,6 @@ WASM_EXPORT("web_pad") void web_pad(u32 bits)       /* Gamepad API, already as P
     u32 nw = bits & ~g_gp;
     g_gp = bits;
     g_edge |= nw;
-    if (nw & PM2_BTN_SELECT) g_dbg_latch = 1;
 }
 
 u32 plat_buttons(void) { return g_kb | g_gp | g_ms; }
@@ -199,7 +191,6 @@ void plat_frame(void)
     if (!g_ff && g_last_frame_us && t - g_last_frame_us < FRAME_US) js_yield((int)((FRAME_US - (t - g_last_frame_us)) / 1000u));
     else js_yield(0);                           /* always give the browser the thread once a frame: input events, audio, canvas */
     g_last_frame_us = now_us();
-    if (g_frame_hook) g_frame_hook();
 }
 
 void plat_flush(void)

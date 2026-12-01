@@ -719,8 +719,8 @@ void wingrp_text_or_col(int x, int y, const char *s, int color) { text_or(x, y, 
 /* TXF(5, "name", x, y) / TXF(6, face, x, y) / TXF(8, star, x, y): WID_TEXT_ONLY_FACE / _FACEGIRL / _FACESYUGO (KOSO4/WIDTEXT.ASM).
  * Face frame at (x byte columns, y) and the portrait one column right and 8 rows down (the source adds 1 and 8).
  * kind 5 = name in SI (".PT1" appended), 6 = daughter's face (FACE10x / FACE14x, as TXGIRL), 8 = guardian star (F187..F196, as TXSYU).
- * Deviation: the frame is the 14 x 120 SSFACE frame for all three; the star face frame of the source (WID_FLAME_FACEL) is not
- * measured separately. The area under it is saved with back_save like GR_F 2 and comes back at GR_CLOSE. */
+ * The frame is FRM01 (5, 6) or FRM02 (8) of FR.LBX, as the source (it was SSFACE, the harvest festival frame, before). The area
+ * under it is saved with back_save like GR_F 2 and comes back at GR_CLOSE. */
 void wingrp_txf_face(int kind, int arg, int x, int y)
 {
     char n[40];
@@ -735,7 +735,20 @@ void wingrp_txf_face(int kind, int arg, int x, int y)
         snprintf(n, sizeof(n), "F1%02d.PT1", 87 + arg);
     } else return;
     loadscr_release();
-    back_save(x, y, 16, 140);                                /* size of SSFACE.PT1 (128 x 140), as in win_face */
-    if (!put_pt1("SSFACE.PT1", x, y, 1)) frame(x, y, 14, 120, GAWA_NORMAL);
+    {   /* PT_MINI_FRAME (KOSO4/PICTUER.ASM): "FRMxx" put unmasked with PATTAN_PTX; WID_FLAME_FACE = FRM01 (TXF 5, 6),
+         * WID_FLAME_FACEL = FRM02 (TXF 8). The area saved is the frame's own size. */
+        const char *fr = kind == 8 ? "FRM02.PT1" : "FRM01.PT1";
+        Bank b;
+        u32 fn = 0;
+        u8 *fd = fs_read(fr, &fn);
+        int wc = 14, h = 120;
+        memset(&b, 0, sizeof(b));
+        if (fd && bank_append(&b, fd, fn) == 0 && b.npat > 0 && b.pat[0].pix) { wc = b.pat[0].wb; h = b.pat[0].h; }
+        back_save(x, y, wc, h);
+        if (b.npat > 0 && b.pat[0].pix) gfx_put(&b.pat[0], x * 8, y, 0);
+        else frame(x, y, 14, 120, GAWA_NORMAL);
+        free(fd);
+        bank_clear(&b);
+    }
     put_pt1(n, x + 1, y + 8, 0);
 }

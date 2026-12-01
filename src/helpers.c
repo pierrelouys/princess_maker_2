@@ -19,7 +19,8 @@
  *  - CK_GUARA: counts -1..-4 select the raise step directly (the tests are exact), otherwise unsigned
  *    < 10 none, < 30 step 1, < 60 step 2, < 90 step 3, else step 4. Steps raise the base pay by 20, 44, 73
  *    and 108 percent, rounded up; steps 2, 3 and 4 never pay less than 3, 4 and 5. AX = step (0..4), DX = pay.
- *  - STRLEN counts the characters up to the first byte <= 0x20 (space or end), at most 256.
+ *  - STRLEN counts the characters up to the terminating zero (spaces included), at most 255: the English DOS EXE calls
+ *    STRLENGTH (0xBDE7); the PC-98 source counts only up to the first space (STRLENSPZ).
  * Deviations:
  *  - TXTSZ only checks the mode: the port's text buffer is not limited by a segment, so there is nothing to resize.
  *  - FREE prints the interpreter's memory use to the text window in the original; here it does nothing
@@ -113,7 +114,9 @@ static void p_STRLEN(void)
     const char *s = (addr >= 0) ? game_strvar(addr) : NULL;
     int n = 0;
     if (!s) s = bb_str((u16)R_AX);
-    while (n < 256 && (unsigned char)s[n] > 0x20) n++;
+    /* English DOS PM2.EXE: BBC_STRLEN (code 0x3AF) calls STRLENGTH (0xBDE7: repnz scasb for 0, length up to the
+     * terminating zero, spaces counted). The PC-98 BBC_STRLEN calls STRLENSPZ (stops at the first space); DOS followed. */
+    while (n < 255 && s[n]) n++;
     R_AX = (s16)n;
 }
 
@@ -216,7 +219,18 @@ static const PrimEntry TABLE[] = {
     { NULL, NULL }
 };
 
+/* IDBG[5] (code offset 0xE624 of the DOS PM2.EXE stores 1 there when the key MOPI is found in the configuration file) switches
+ * on the developer entries the scripts test with IDBG[5] != 0: KAIMONO ("Where would you like to go?" in town) then lists
+ * "Mad Eddy's" (-> TEST02) and "Beta Shop" (-> TEST). Here the key is `mopi=1` in PM2PORT.CFG (settings.c), the port's own
+ * configuration file. Not verified in the EXE: whether the value of MOPI is tested. */
+static void mopi_apply(void)
+{
+    const Sym *idbg = symtab_find("IDBG");
+    if (g_set.mopi && idbg && idbg->is_data && idbg->size > 5) g_var[idbg->addr + 5] = 1;
+}
+
 void helpers_init(void)
 {
     symtab_bind(TABLE);
+    mopi_apply();
 }

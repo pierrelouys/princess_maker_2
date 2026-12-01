@@ -23,8 +23,6 @@
 
 void plat_init(void);
 void plat_frame(void);          /* read input, redraw if the screen changed, wait for the next frame */
-int  plat_debug_pressed(void);  /* 1 once per SELECT (PSP) / F1 (SDL) press, latched where the input is read; independent of plat_pressed() */
-void plat_set_frame_hook(void (*fn)(void));   /* fn is called at the end of every plat_frame() (the debug menu opens from it) */
 void plat_flush(void);          /* redraw now if the screen changed (no extra wait) */
 u32  plat_ticks60(void);        /* 1/60 s ticks since start */
 u32  plat_buttons(void);        /* PM2_BTN_* bits currently held */

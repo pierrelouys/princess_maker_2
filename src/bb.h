@@ -19,11 +19,12 @@
 #define R_BP g_var[6]
 #define R_ES g_var[7]
 
-/* strings are 16-bit handles: 0 = empty, 1..0x7FFF permanent literals, 0x8000.. temporary */
+/* strings are 16-bit handles: 0 = empty, 1..0x7FFF permanent literals, 0x8000.. temporary, 0xC000.. pointer into a string (bb.c) */
 const char *bb_str(u16 handle);
 u16         bb_str_temp(const char *s);
 u16         bb_str_perm(const char *s);      /* permanent handle (interned like a script literal); "" = 0 */
 void        bb_str_clear(void);
+int         bb_strcopy_ptr(int addr, const char *src);   /* STRCOPY target held as a string pointer (C2 = C1 + 4): writes into that string, 1 if done */
 
 int  bb_init(void);                         /* needs symtab_load() first */
 int  bb_load(const char *names);            /* "A" or "A,B"; 0 = ok */

@@ -39,7 +39,7 @@ Format: `- [ ] **Title** (area; targets) - what is wrong / what to do. Reference
   same class of bug in text pointers that scripts `STRCOPY` into. Then play through the places that show labels (status,
   profile, schedule, guardian star, tournament, ending) and compare with DOS screenshots.
 
-- [ ] **Debug menu** (scripts; all targets) - 2026-11-27: now opened in game by SELECT (PSP) / F1 (SDL), title row removed; written, not tested. Earlier note, written, not tested: check that `TEST` / `TEST02` run from the title
+- [ ] **Debug menu** (scripts; all targets) - 2026-11-30: as in the original: town list (KAIMONO) shows "Mad Eddy's" / "Beta Shop" when `mopi=1` in `PM2PORT.CFG` (shipped at the repo root); the port's SELECT / F1 chooser is removed; written, not tested. Old note (obsolete): Earlier note, written, not tested: check that `TEST` / `TEST02` run from the title
   without a started game (state set by PARAINIT) and that each function of them works (`TEST` has "Show faces", "Show ages",
   "Daughter faces", "Show paintings", "Marriage", "Harvest Festival", "Set ending..."; `TEST02` has the event flag / parameter
   windows `URAURA_*`). Fix what is silent or wrong against the scripts' own primitives. The two chooser labels are the port's own text.
@@ -69,7 +69,7 @@ Format: `- [ ] **Title** (area; targets) - what is wrong / what to do. Reference
 - Catmull-Rom filter cost (PSP) [2026-11-29, written, not tested: log showed pass1 14.9 + final 13.6 ms per present; BOX final 7.8 ms from one wide sprite thrashing the 64-line texture cache -> `buf_strips`; pass H strips 40 px; centre tap without destination read; the rest is 1.45 M blended bilinear pixels, see WORKFLOW 2026-11-29. Next if still too slow: report the new `pass1` / `final` figures, then decide with the user]: rewritten as 15 full-width sprites instead of ~3500 one-pixel-wide ones (see WORKFLOW log 2026-11-28); written, not tested. Check the perf line `gpu=` with Filtering = Catmull-Rom (was ~160 to 184 ms per present). If still high, next suspects: `trim_slot2` / `restore_slot2` (512 KB copies per frame when slot 2 holds a surface) and the per-pixel cost of the 5-tap blended passes (~1.4 M pixels); `box` / `blend` are much cheaper.
 - SAS sound effects: written, not tested (see WORKFLOW log 2026-11-28). Check on the PSP that effects sound with audio = SAS and that the music does not glitch while one plays.
 - Mouse cursor no longer jumps on screen change; resettles on arrow press: written, not tested.
-- Debug menu (PSP only): third row opens Settings (filtering / audio): written, not tested.
+- Settings (filtering / audio) on the PSP is now reached only through the title menu "Settings" row (the debug chooser row is gone).
 - Adventure screen (`adv_screen/bug.txt`): garbage elements (leftover portraits?), no cursor, direction buttons do not light up; fix against the DOS / PC-98 code (open).
 
 ## Web build (2026-11-29, written, never compiled or run)

@@ -12,7 +12,6 @@
 #include "log.h"
 
 const char *game_strvar(int word_addr);      /* game.c: text kept by STRCOPY in a script text buffer, or NULL */
-void prims_debug_hook(void);   /* prims.c: SELECT opens the debug menu */
 
 /* ------------------------------------------------------------------ strings */
 
@@ -44,9 +43,30 @@ static u16 lit_add(const char *s, int n)
     return (u16)(++g_nlit);
 }
 
+/* String pointers. In the original a string is an address in the data segment, so scripts do pointer arithmetic on it
+ * (EEWORK: SI++ on the result of VALSTR, C2 = C1 + 4 on a literal, then STRCOPY(C2) writes into the literal: BBCTOOL.ASM
+ * BBC_STRCOPY copies the bytes to the address in AX). The port's strings are handles, so an address inside a string is a
+ * handle of its own (0xC000 + n) that remembers the base handle and the offset. They come only from arithmetic on a string
+ * handle (str_arith), so no other handle changes. */
+#define PTR_BASE 0xC000
+#define PTR_MAX 64
+static struct { u16 base; int off; } g_ptr[PTR_MAX];
+static int g_ptrn;
+static u16 g_strtag[VAR_WORDS];       /* the handle a variable got from `X = "text"`: tells a string handle from a number */
+
+static const char *str_base(u16 h) { return bb_str(h); }
+
 const char *bb_str(u16 h)
 {
     if (h == 0) return "";
+    if (h >= PTR_BASE) {
+        int i = h - PTR_BASE, n;
+        const char *b;
+        if (i >= PTR_MAX) return "";
+        b = str_base(g_ptr[i].base);
+        n = (int)strlen(b);
+        return b + (g_ptr[i].off < 0 ? 0 : (g_ptr[i].off > n ? n : g_ptr[i].off));
+    }
     if (h < 0x8000) return (h <= g_nlit) ? g_lit[h - 1] : "";
     h = (u16)(h - 0x8000);
     return (h < BB_TMP_MAX && g_tmp[h]) ? g_tmp[h] : "";
@@ -68,6 +88,51 @@ u16 bb_str_perm(const char *s)
     if (!*s) return 0;
     h = lit_add(s, (int)strlen(s));
     return h ? h : bb_str_temp(s);      /* literal table full: fall back to the ring of temporaries */
+}
+
+/* is the value of variable `addr` a string handle (temporary, pointer, or the literal the variable was assigned) */
+static int is_strh(int addr, u16 v)
+{
+    if (v >= PTR_BASE) return v - PTR_BASE < PTR_MAX;
+    if (v >= 0x8000) return v - 0x8000 < BB_TMP_MAX;
+    return v != 0 && addr >= 0 && addr < VAR_WORDS && g_strtag[addr] == v;
+}
+
+/* handle v moved on by delta bytes (a pointer into the same string) */
+static u16 str_arith(u16 v, int delta)
+{
+    int base = v, off = delta, i;
+    if (v >= PTR_BASE) { base = g_ptr[v - PTR_BASE].base; off += g_ptr[v - PTR_BASE].off; }
+    if (off == 0) return (u16)base;
+    i = g_ptrn;
+    g_ptrn = (g_ptrn + 1) % PTR_MAX;
+    g_ptr[i].base = (u16)base; g_ptr[i].off = off;
+    return (u16)(PTR_BASE + i);
+}
+
+/* STRCOPY(src) with the target held in variable addr: if it holds a string pointer the bytes go to that place in the string
+ * (all of src plus the terminator; the port keeps the string's own length as the limit). Returns 1 if it did. */
+int bb_strcopy_ptr(int addr, const char *src)
+{
+    u16 v;
+    char *dst;
+    int i, n, avail;
+    if (addr < 0 || addr >= VAR_WORDS) return 0;
+    v = (u16)g_var[addr];
+    if (v < PTR_BASE || v - PTR_BASE >= PTR_MAX) return 0;
+    i = v - PTR_BASE;
+    {
+        u16 b = g_ptr[i].base;
+        if (b == 0 || (b >= 0x8000 && (b - 0x8000 >= BB_TMP_MAX || !g_tmp[b - 0x8000])) || (b < 0x8000 && b > g_nlit)) return 1;
+        dst = b < 0x8000 ? g_lit[b - 1] : g_tmp[b - 0x8000];
+    }
+    avail = (int)strlen(dst) - g_ptr[i].off;
+    if (g_ptr[i].off < 0 || avail < 0) return 1;
+    n = (int)strlen(src);
+    if (n > avail) n = avail;
+    memcpy(dst + g_ptr[i].off, src, (size_t)n);
+    if (n == (int)strlen(src)) dst[g_ptr[i].off + n] = 0;
+    return 1;
 }
 
 void bb_str_clear(void)
@@ -702,14 +767,15 @@ static int calc_stmt(Cur *c, const char *name)
     skipsp(c);
     if (c->p + 1 < c->n) {
         int c0 = c->s[c->p], c1 = c->s[c->p + 1];
-        if (c0 == '+' && c1 == '+') { c->p += 2; g_var[dst] = (s16)(g_var[dst] + 1); return 0; }
-        if (c0 == '-' && c1 == '-') { c->p += 2; g_var[dst] = (s16)(g_var[dst] - 1); return 0; }
+        if (c0 == '+' && c1 == '+') { c->p += 2; g_var[dst] = is_strh(dst, (u16)g_var[dst]) ? (s16)str_arith((u16)g_var[dst], 1) : (s16)(g_var[dst] + 1); return 0; }
+        if (c0 == '-' && c1 == '-') { c->p += 2; g_var[dst] = is_strh(dst, (u16)g_var[dst]) ? (s16)str_arith((u16)g_var[dst], -1) : (s16)(g_var[dst] - 1); return 0; }
         if ((c0 == '+' || c0 == '-' || c0 == '*' || c0 == '/') && c1 == '=') {
             acc = g_var[dst];
             op = c0;
             c->p += 2;
             skipsp(c);
             if (operand(c, &v)) return -1;
+            if ((op == '+' || op == '-') && is_strh(dst, (u16)acc)) { g_var[dst] = (s16)str_arith((u16)acc, op == '+' ? v : -v); return 0; }
             goto apply1;
         }
     }
@@ -722,10 +788,31 @@ static int calc_stmt(Cur *c, const char *name)
             int q = c->p + 1;
             while (q < c->n && c->s[q] != ch) q++;
             g_var[dst] = (s16)lit_add((const char *)c->s + c->p + 1, q - c->p - 1);
+            g_strtag[dst] = (u16)g_var[dst];
             c->p = (q < c->n) ? q + 1 : q;
             return 0;
         }
-        if (dst == 4) {                 /* SI = TEXTBUF: SI is the buffer's address in the original; here a handle of its text (STR_N_SHORT) */
+        {   /* P = Q + n / P = Q - n with Q a string handle: a pointer into the string (C2 = C1 + 4 of EEWORK) */
+            int save = c->p, a = -1, sg = 0, k = 0;
+            char sy2[32];
+            if (getsym(c, sy2, sizeof(sy2)) && !is_num(sy2)) a = parse_var(c, sy2);
+            skipsp(c);
+            if (a >= 0 && c->p < c->n && (c->s[c->p] == '+' || c->s[c->p] == '-') && is_strh(a, (u16)g_var[a])) {
+                sg = c->s[c->p] == '+' ? 1 : -1;
+                c->p++;
+                skipsp(c);
+                if (operand(c, &k) == 0) {
+                    int end;
+                    skipsp(c);
+                    end = c->p >= c->n || (c->s[c->p] != '+' && c->s[c->p] != '-' && c->s[c->p] != '*' && c->s[c->p] != '/');
+                    if (end) { g_var[dst] = (s16)str_arith((u16)g_var[a], sg * k); return 0; }
+                }
+            }
+            c->p = save;
+        }
+        {   /* V = TEXTBUF (single operand): the buffer's address in the original (NAME_FIRST is a pointer cell, STR_WORK a buffer;
+             * SSCOOK `R_NAME = NAME_FIRST`, SSBATL `SI = STR_WORK`); here a handle of its text. SI gets a temporary (used at once),
+             * any other variable a permanent one (SSCOOK keeps the name in TBL_NAME[] until the results). */
             int save = c->p, a = -1, nx;
             char sy2[32];
             if (getsym(c, sy2, sizeof(sy2)) && !is_num(sy2)) a = parse_var(c, sy2);
@@ -733,7 +820,7 @@ static int calc_stmt(Cur *c, const char *name)
             nx = c->p < c->n ? c->s[c->p] : 0;
             if (a >= 0 && nx != '+' && nx != '-' && nx != '*' && nx != '/') {
                 const char *t = game_strvar(a);
-                if (t) { g_var[dst] = (s16)bb_str_temp(t); return 0; }
+                if (t) { g_var[dst] = (s16)(dst == 4 ? bb_str_temp(t) : bb_str_perm(t)); return 0; }
             }
             c->p = save;
         }
@@ -768,6 +855,7 @@ chain:
         }
     }
     g_var[dst] = (s16)acc;
+    g_strtag[dst] = 0;                  /* a number now, not the literal handle of an earlier X = "text" */
     return 0;
 }
 
@@ -959,7 +1047,6 @@ void bb_run(void)
     g_run = 1;
     g_budget = 0;
     while (g_run) {
-        prims_debug_hook();
         if (g_have_pending) {
             char nm[64];
             snprintf(nm, sizeof(nm), "%s", g_pending);

@@ -100,10 +100,6 @@ static void present(void)
     g_last_present_ms = (u32)(now_us() / 1000);
 }
 
-static int g_dbg_latch;
-static void (*g_frame_hook)(void);
-int plat_debug_pressed(void) { int r = g_dbg_latch; g_dbg_latch = 0; return r; }
-void plat_set_frame_hook(void (*fn)(void)) { g_frame_hook = fn; }
 void plat_text_mode(int on) { (void)on; }                          /* no keyboard or mouse on the PSP */
 int  plat_text_char(void) { return 0; }
 /* Mouse pointer on the PSP = the analog stick (speed grows with the deflection; dead zone 27 of 128). Position in 1/16 pixel. */
@@ -141,9 +137,16 @@ static void read_pad(void)
     SceCtrlData pad;
     PERF_ENTER(PF_INPUT);
     g_pad_prev = g_pad_now;
-    if (sceCtrlPeekBufferPositive(&pad, 1) > 0) { g_pad_now = pad.Buttons; stick_move(pad.Lx, pad.Ly); }
+    if (sceCtrlPeekBufferPositive(&pad, 1) > 0) {
+        u32 b = pad.Buttons;
+        /* PSP layout: X accepts, O cancels. The game's accept is PM2_BTN_CIRCLE (left mouse button in the original),
+         * its cancel PM2_BTN_CROSS (right button), so the two face buttons are swapped here, in the backend only. */
+        b = (b & ~(u32)(PSP_CTRL_CROSS | PSP_CTRL_CIRCLE))
+            | ((b & PSP_CTRL_CROSS) ? PSP_CTRL_CIRCLE : 0) | ((b & PSP_CTRL_CIRCLE) ? PSP_CTRL_CROSS : 0);
+        g_pad_now = b;
+        stick_move(pad.Lx, pad.Ly);
+    }
     g_edge |= g_pad_now & ~g_pad_prev;
-    if ((g_pad_now & ~g_pad_prev) & PSP_CTRL_SELECT) g_dbg_latch = 1;
     PERF_LEAVE();
 }
 
@@ -154,7 +157,6 @@ void plat_frame(void)
     if (gfx_dirty) present();
     else { PERF_ENTER(PF_VSYNC); sceDisplayWaitVblankStart(); PERF_LEAVE(); }
     perf_frame();
-    if (g_frame_hook) g_frame_hook();
 }
 
 void plat_flush(void)
