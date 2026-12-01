@@ -32,8 +32,8 @@ The generic target builds against SDL2 (zlib license, https://libsdl.org). It is
 
 ## Merlin Gold SoundFont (optional second General MIDI bank, on trial)
 
-`data/PM2GM2.PHD` / `PM2GM2.PBD` are converted from `merlin_gold.sf2` (supplied by the project owner; only the programs and keys the songs play are packed, `tools/sf2_to_phd.py --used`). Chosen in Settings, "Sound bank". The author and licence are not recorded yet; fill them in before distributing. The bank is kept only until the owner decides between it and TimGM6mb.
+`data/PM2GM2.PHD` / `PM2GM2.PBD` are converted from `merlin_gold.sf2` (only the programs and keys the songs play are packed, `tools/sf2_to_phd.py --used`). Chosen in Settings, "Sound bank". Source: Tim Brechbill's page https://timbrechbill.com/saxguru/Timidity.php, which lists "Merlin Gold Soundfont" (36 MB, unpacked with his SfPack) under "My FREE Soundfonts". The page states no licence and no redistribution terms, so none is recorded here; confirm them with the author before distributing the bank or the converted files.
 
 ## Browser build (WebAssembly)
 
-`pm2.wasm` is built with clang and linked with wasi-libc from wasi-sdk (https://github.com/WebAssembly/wasi-sdk), then rewritten by binaryen's `wasm-opt --asyncify` (https://github.com/WebAssembly/binaryen, Apache-2.0). wasi-libc is Apache-2.0 with LLVM exception, with musl-derived (MIT) and other permissive parts; the licence files are in the wasi-sdk download (`share/wasi-sysroot/share/misc`, `share/doc`). Both tools are downloaded by `./build.sh web` into `.toolchain/` and are not part of this repository.
+`pm2.wasm` is built with clang and linked with wasi-libc from wasi-sdk (https://github.com/WebAssembly/wasi-sdk), then rewritten by binaryen's `wasm-opt --asyncify` (https://github.com/WebAssembly/binaryen, Apache-2.0). wasi-libc is Apache-2.0 with LLVM exception, with musl-derived (MIT) and other permissive parts; the licence files are in the wasi-sdk download (`share/wasi-sysroot/share/misc`, `share/doc`).

@@ -6,7 +6,7 @@
  * (events, audio, canvas), and rewinds.
  *
  * Input comes in through the exported web_* functions (called by pm2.js between frames); the keys are the SDL backend's:
- *   arrows or numpad 8 4 6 2 = D-pad; Z / Space / Enter / Del = CIRCLE; X / Page Down = CROSS; numpad + / ; / Esc = START; Tab held = fast forward (temporary, src/fastfwd.h).
+ *   arrows or numpad 8 4 6 2 = D-pad; Z / Space / Enter / Del = CIRCLE; X / Page Down = CROSS; numpad + / ; / Esc = START; Tab held = fast forward (debug builds only, src/fastfwd.h).
  * Mouse and touch: left button = CIRCLE, right button = CROSS. Gamepad (Gamepad API, in pm2.js) arrives as PM2_BTN_* bits.
  * Files: fopen() goes through pm2.js's file store (WASI calls); the game files are copied in by the page and kept in IndexedDB.
  */
@@ -115,9 +115,21 @@ static u32 key_btn(int k, int text)
     }
 }
 
+/* 1 when this build has the Tab fast-forward debug aid (pm2.js then maps Tab) */
+WASM_EXPORT("web_fastfwd") int web_fastfwd(void)
+{
+#ifdef PM2_FASTFWD
+    return 1;
+#else
+    return 0;
+#endif
+}
+
 WASM_EXPORT("web_key") void web_key(int id, int down)
 {
-    if (id == K_TAB) { g_ff = down ? 1 : 0; return; }          /* fastfwd: hold Tab, temporary (src/fastfwd.h) */
+#ifdef PM2_FASTFWD
+    if (id == K_TAB) { g_ff = down ? 1 : 0; return; }          /* fastfwd: hold Tab (src/fastfwd.h) */
+#endif
     if (down) {
         u32 b = key_btn(id, g_text_mode);
         g_kb |= b;

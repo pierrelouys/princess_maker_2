@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Build the Princess Maker 2 port.
 #
-#   ./build.sh            all targets (default): win, psp, web
+#   ./build.sh            native PSP target (default)             -> EBOOT.PBP in the project root
+#   ./build.sh all        every target (win and web with the Tab fast-forward debug aid), package PRINCESS_MAKER_2/, then run the PSP build through PSPLINK
+#   ./build.sh release    every target without the debug aid, package PRINCESS_MAKER_2/ (no PSPLINK)
 #   ./build.sh win        generic target for Windows 10  -> pm2.exe + SDL2.dll in the project root
 #   ./build.sh psp        native PSP target              -> EBOOT.PBP in the project root
 #   ./build.sh web        browser target (WebAssembly)   -> pm2_web/ (index.html, pm2.js, pm2.wasm): any static web server, e.g. GitHub Pages
@@ -22,7 +24,10 @@
 
 ROOT="$(cd "$(dirname "$0")" && pwd)"
 JOBS="${JOBS:-$(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo "${NUMBER_OF_PROCESSORS:-4}")}"
-WHAT="${1:-all}"
+WHAT="${1:-psp}"
+RELEASE="$ROOT/PRINCESS_MAKER_2"
+FASTFWD=OFF          # ON for ./build.sh all
+built_psp=0; built_win=0; built_web=0
 
 build_psp() {
     echo "== PSP =="
@@ -30,6 +35,7 @@ build_psp() {
         echo "psp-config not found: install the PSPDEV toolchain and put it on PATH." >&2
         return 1
     fi
+    [ -f "$ROOT/data/ICON0.png" ] || { echo "data/ICON0.png missing (XMB icon, packed into EBOOT.PBP)." >&2; return 1; }
     make -C "$ROOT/psp" -j"$JOBS" || return 1
     echo "PSP: $ROOT/EBOOT.PBP"
 }
@@ -37,6 +43,7 @@ build_psp() {
 build_win() {
     echo "== Windows (generic SDL2) =="
     command -v cmake >/dev/null 2>&1 || { echo "cmake not found." >&2; return 1; }
+    [ -f "$ROOT/data/pm2port.ico" ] || { echo "data/pm2port.ico missing (embedded as the exe icon)." >&2; return 1; }
     local B="$ROOT/build/win" gen=() extra=() dll=""
     local sys; sys="$(uname -s)"
     if command -v ninja >/dev/null 2>&1; then gen=(-G Ninja); fi
@@ -56,7 +63,7 @@ build_win() {
         ;;
     esac
 
-    cmake -S "$ROOT" -B "$B" "${gen[@]}" "${extra[@]}" -DCMAKE_BUILD_TYPE=Release || return 1
+    cmake -S "$ROOT" -B "$B" "${gen[@]}" "${extra[@]}" -DPM2_FASTFWD="$FASTFWD" -DCMAKE_BUILD_TYPE=Release || return 1
     cmake --build "$B" -j "$JOBS" || return 1
     cp -f "$B/pm2.exe" "$ROOT/pm2.exe" || return 1
     if [ -f "$dll" ]; then cp -f "$dll" "$ROOT/SDL2.dll"; else echo "note: SDL2.dll not found at $dll; copy it next to pm2.exe." >&2; fi
@@ -188,7 +195,7 @@ build_web() {
     local B="$ROOT/build/web" O="$ROOT/pm2_web" gen=()
     if command -v ninja >/dev/null 2>&1; then gen=(-G Ninja)
     else case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) gen=(-G "MinGW Makefiles") ;; esac; fi
-    cmake -S "$ROOT" -B "$B" "${gen[@]}" -DCMAKE_TOOLCHAIN_FILE="$ROOT/cmake/wasi.cmake" -DPM2_WEB=ON -DCMAKE_BUILD_TYPE=Release || return 1
+    cmake -S "$ROOT" -B "$B" "${gen[@]}" -DCMAKE_TOOLCHAIN_FILE="$ROOT/cmake/wasi.cmake" -DPM2_WEB=ON -DPM2_FASTFWD="$FASTFWD" -DCMAKE_BUILD_TYPE=Release || return 1
     cmake --build "$B" -j "$JOBS" || return 1
     mkdir -p "$O" || return 1
     # the game's loops block; wasm-opt --asyncify makes them suspendable at js_yield() (web/pm2.js resumes them)
@@ -197,19 +204,44 @@ build_web() {
     echo "Web: $O (serve it from any static web server; the page asks for the game files once)"
 }
 
+# Release folder: one subfolder per target built in this run, each with its own README and licence files. Game data is never
+# included, and neither is the PSPLink PRX (that lives in PM2_PSP/, which is a separate thing).
+package_release() {
+    local t d
+    echo "== Package =="
+    rm -rf "$RELEASE"
+    for t in psp windows web; do
+        case "$t" in
+            psp)     [ "$built_psp" = 1 ] || continue; d="$RELEASE/psp";     mkdir -p "$d" && cp -f "$ROOT/EBOOT.PBP" "$d/" || return 1 ;;
+            windows) [ "$built_win" = 1 ] || continue; d="$RELEASE/windows"; mkdir -p "$d" && cp -f "$ROOT/pm2.exe" "$d/" || return 1
+                     [ -f "$ROOT/SDL2.dll" ] && cp -f "$ROOT/SDL2.dll" "$d/" ;;
+            web)     [ "$built_web" = 1 ] || continue; d="$RELEASE/web";     mkdir -p "$d" && cp -f "$ROOT/pm2_web/"* "$d/" || return 1 ;;
+        esac
+        cp -f "$ROOT/tools/release/$t.md" "$d/README.md" && cp -f "$ROOT/LICENSE" "$ROOT/THIRD_PARTY_NOTICES.md" "$d/" || return 1
+    done
+    echo "Release: $RELEASE"
+}
+
 do_clean() {
-    rm -rf "$ROOT/pm2_web" "$ROOT/build" "$ROOT/pm2.exe" "$ROOT/SDL2.dll" "$ROOT/EBOOT.PBP" "$ROOT/PM2_PSP"
+    rm -rf "$RELEASE" "$ROOT/pm2_web" "$ROOT/build" "$ROOT/pm2.exe" "$ROOT/SDL2.dll" "$ROOT/EBOOT.PBP" "$ROOT/PM2_PSP"
     make -C "$ROOT/psp" clean >/dev/null 2>&1 || true
 }
 
 rc=0
 case "$WHAT" in
-    win)   build_win || rc=1 ;;
-    psp)   build_psp || rc=1 ;;
-    web)   build_web || rc=1 ;;
+    win)   build_win && built_win=1 || rc=1 ;;
+    psp)   build_psp && built_psp=1 || rc=1 ;;
+    web)   build_web && built_web=1 || rc=1 ;;
     psplink) "$ROOT/tools/psplink/run.sh" --build-only || rc=1 ;;
-    all)   build_win || rc=1; build_psp || rc=1; build_web || rc=1 ;;
+    all|release)
+        [ "$WHAT" = all ] && FASTFWD=ON
+        build_win && built_win=1 || rc=1
+        build_psp && built_psp=1 || rc=1
+        build_web && built_web=1 || rc=1
+        package_release || rc=1
+        if [ "$WHAT" = all ] && [ $rc -eq 0 ]; then "$ROOT/tools/psplink/run.sh" || rc=1; fi
+        ;;
     clean) do_clean ;;
-    *)     echo "usage: $0 [all|win|psp|web|psplink|clean]" >&2; rc=2 ;;
+    *)     echo "usage: $0 [psp|win|web|all|release|psplink|clean]" >&2; rc=2 ;;
 esac
 exit $rc

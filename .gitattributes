@@ -1,2 +1,6 @@
 # Auto detect text files and perform LF normalization
 * text=auto
+
+# Icons are binary: never normalise line endings
+*.png binary
+*.ico binary

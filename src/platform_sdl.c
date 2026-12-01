@@ -4,7 +4,7 @@
  *
  * Keys (the original's, KOSO2/VPCKEYBO.ASM and VPCKYLC.ASM): arrows or numpad 8 4 6 2 = D-pad; Z / Space / Enter / Del = CIRCLE
  *       (left button, choose); X / Page Down = CROSS (right button, cancel); numpad + / ; / Esc = START (PLUS / ESC, skip).
- *       Tab held = fast forward (TEMPORARY debug aid, src/fastfwd.h, remove later). F11 or Alt+Enter = full screen.
+ *       Tab held = fast forward (debug builds only, src/fastfwd.h). F11 or Alt+Enter = full screen.
  * Mouse: left button = CIRCLE, right button = CROSS (as the original); the pointer picks keys on the name entry screen.
  * Name entry: typing letters, Enter = Done, Esc = cancel (plat_text_mode).
  * Game controller: D-pad, B = CIRCLE, A = CROSS, Y = TRIANGLE, X = SQUARE, shoulders, Start, Back = SELECT.
@@ -188,7 +188,9 @@ static void pump(void)
             SDL_Keycode k = e.key.keysym.sym;
             u32 b;
             if (e.key.repeat) break;
-            if (k == SDLK_TAB) { g_ff = 1; break; }                 /* fastfwd: hold Tab, temporary */
+#ifdef PM2_FASTFWD
+            if (k == SDLK_TAB) { g_ff = 1; break; }                 /* fastfwd: hold Tab */
+#endif
             if (k == SDLK_F11 || (k == SDLK_RETURN && (e.key.keysym.mod & KMOD_ALT))) { toggle_full(); break; }
             b = key_btn(k, g_text_mode);
             g_kb |= b;
@@ -196,7 +198,9 @@ static void pump(void)
             break;
         }
         case SDL_KEYUP:
+#ifdef PM2_FASTFWD
             if (e.key.keysym.sym == SDLK_TAB) g_ff = 0;             /* fastfwd */
+#endif
             g_kb &= ~(key_btn(e.key.keysym.sym, 0) | key_btn(e.key.keysym.sym, 1));
             break;
         case SDL_TEXTINPUT: {

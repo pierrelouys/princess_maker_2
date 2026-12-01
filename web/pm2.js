@@ -351,20 +351,22 @@
 
   /* ---------------------------------------------------------------- input */
   var KEYS = { ArrowUp: 1, Numpad8: 1, ArrowDown: 2, Numpad2: 2, ArrowLeft: 3, Numpad4: 3, ArrowRight: 4, Numpad6: 4, Enter: 5, NumpadEnter: 5,
-               KeyZ: 6, Space: 7, Delete: 8, KeyX: 9, PageDown: 10, NumpadAdd: 11, Semicolon: 11, Escape: 12, F1: 13, Backspace: 14, Tab: 15 };   /* Tab = fast forward, TEMPORARY (src/fastfwd.h) */   /* ids of platform_web.c */
+               KeyZ: 6, Space: 7, Delete: 8, KeyX: 9, PageDown: 10, NumpadAdd: 11, Semicolon: 11, Escape: 12, F1: 13, Backspace: 14 };   /* ids of platform_web.c */
+  /* Tab = fast forward, only when the wasm was built with PM2_FASTFWD (src/fastfwd.h) */
+  function keyId(code) { return KEYS[code] || (code === 'Tab' && ex.web_fastfwd() ? 15 : 0); }
   var running = false;
   function key(id, down) { if (running) ex.web_key(id, down ? 1 : 0); }
   window.addEventListener('keydown', function (e) {
     if (!running || e.ctrlKey || e.metaKey) return;
-    var id = KEYS[e.code];
+    var id = keyId(e.code);
     if (id) { e.preventDefault(); if (!e.repeat) key(id, true); }
     if (e.key && e.key.length === 1 && !e.altKey) ex.web_text(e.key.charCodeAt(0));
   });
   window.addEventListener('keyup', function (e) {
-    var id = KEYS[e.code];
+    var id = keyId(e.code);
     if (id) { e.preventDefault(); key(id, false); }
   });
-  window.addEventListener('blur', function () { if (running) Object.keys(KEYS).forEach(function (c) { ex.web_key(KEYS[c], 0); }); });
+  window.addEventListener('blur', function () { if (running) Object.keys(KEYS).forEach(function (c) { ex.web_key(KEYS[c], 0); }); ex.web_key(15, 0); });
 
   function mouse(e) {
     if (!running) return;

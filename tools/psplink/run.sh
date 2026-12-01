@@ -80,7 +80,7 @@ for f in "$BUILT_ELF" "$BUILT_PRX" "$BUILT_EBOOT"; do [[ -s "$f" ]] || die "Not 
 mkdir -p "$HOST_DIR/data"
 for f in "$DATA_SRC"/*; do
   case "$(basename "$f")" in   # installers, VB runtime and icons are not read by the port
-    DOSINST.EXE|PM2WINST.EXE|README.EXE|VBRUN300.DLL|*.ICO|PM2.PIF) continue ;;
+    DOSINST.EXE|PM2WINST.EXE|README.EXE|VBRUN300.DLL|*.ICO|PM2.PIF|ICON0.png|pm2port.ico|icon_original.png) continue ;;
   esac
   cp -f "$f" "$HOST_DIR/data/"
 done

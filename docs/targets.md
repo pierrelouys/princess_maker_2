@@ -21,7 +21,7 @@ compiler defines `__PSP__`). SDL-only code is under `PM2_SDL` (defined by CMake)
   `README.md`).
 
 ## Building
-`./build.sh [all|win|psp|clean]`
+`./build.sh [psp|win|web|all|release|psplink|clean]` (default: psp; `release` builds everything and packages `PRINCESS_MAKER_2/`; `all` also builds the Tab fast-forward debug aid into win / web and launches the PSP build through PSPLINK)
 
 - psp: needs the PSPDEV toolchain (`psp-config` on PATH) with sceSasCore support (`pspsascore.h`, `-lpspsascore`). Output: `EBOOT.PBP` in the project root.
 - win on Windows: install MSYS2, then in a MINGW64 shell

@@ -1,9 +1,9 @@
-/* fastfwd.h - TEMPORARY DEBUG AID, REMOVE BEFORE RELEASE (listed in docs/TODO.md).
+/* fastfwd.h - debug aid, compiled in only when PM2_FASTFWD is defined (CMake -DPM2_FASTFWD=ON; `./build.sh all` does it, `./build.sh release` does not).
  * Hold Tab (SDL and web backends) to run the game clock FF_MULT times faster and to skip the frame wait, to get through waits,
  * dialogue timers and fades quickly while debugging. It also presses CIRCLE + START every frame, so @P pauses and WAIT1XX waits are
  * answered too (menus pick the highlighted row while Tab is held: let go before a menu). Header only: platform_sdl.c and platform_web.c include it, nothing else does.
- * To remove: delete this file, the three marked "fastfwd" places in each of platform_sdl.c / platform_web.c, the Tab entry in
- * web/pm2.js KEYS, and the TODO.md task. */
+ * Without PM2_FASTFWD nothing sets g_ff (the Tab key handling in platform_sdl.c / platform_web.c is not compiled and web/pm2.js does not
+ * map Tab), so the game clock and the frame wait are untouched. */
 #ifndef PM2_FASTFWD_H
 #define PM2_FASTFWD_H
 
