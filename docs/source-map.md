@@ -31,4 +31,4 @@ The supplied source is 8086/PC-9801-oriented assembly and associated script/tool
 - The source README identifies intentionally withheld content, including dialogue and key ending expressions. Do not fill gaps by inventing strings or claiming compatibility based only on source labels.
 - `KOSO11` and `KOSO12` are documented conservatively here pending a line-by-line review of module filenames/comments.
 
-For individual filenames and sizes, see `../data/source_file_inventory.csv`; aggregate direct-directory counts are in `../data/source_directory_inventory.csv`.
+For individual filenames and sizes, see `../analysis/source_file_inventory.csv`; aggregate direct-directory counts are in `../analysis/source_directory_inventory.csv`.

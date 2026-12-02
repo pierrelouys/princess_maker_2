@@ -8,7 +8,7 @@ The game is measured in two parts, and the headline is their plain average:
  1. Scripts - every primitive call in all 260 game scripts (TX*.LBX members). A call counts when its script is
     wired into the port (WIRED in src/prims.c) and the primitive has a native implementation:
     full = 1, partial = 0.5, not bound = 0. Weight = number of calls, so busy scripts count for more.
- 2. Native source - the 170 assembly files of the PC-9801 source (data/source_asm_inventory.csv, non-blank
+ 2. Native source - the 170 assembly files of the PC-9801 source (analysis/source_asm_inventory.csv, non-blank
     lines). A file counts through tools/port-map.csv: full = 1, partial = 0.5, anything not listed = 0.
 
 Which primitives are bound is read from the tables in src/*.c. A bound primitive whose function calls
@@ -31,7 +31,7 @@ sys.path.insert(0, str(ROOT / 'tools'))
 import lbx                                   # noqa: E402
 from bbcheck import unlock, load_builtins_exe   # noqa: E402
 
-DATA, SRC = ROOT / 'data', ROOT / 'src'
+DATA, SRC, ANALYSIS = ROOT / 'data', ROOT / 'src', ROOT / 'analysis'
 PORT_MAP = ROOT / 'tools' / 'port-map.csv'
 REPORT = ROOT / 'docs' / 'recompile-indicator.md'
 WEIGHT = {'full': 1.0, 'partial': 0.5, 'none': 0.0}
@@ -82,7 +82,7 @@ def script_calls() -> dict[str, Counter]:
     prims = {n for n, kind, _ in load_builtins_exe(DATA / 'PM2.EXE') if kind == 'CODE'}
     calls: dict[str, Counter] = {}
     libs: dict[str, tuple[bytes, object]] = {}
-    for row in read_csv(DATA / 'script_member_manifest.csv'):
+    for row in read_csv(ANALYSIS / 'script_member_manifest.csv'):
         lib = row['library']
         if lib not in libs:
             raw = (DATA / lib).read_bytes()
@@ -117,7 +117,7 @@ def measure() -> dict:
         if name in wired:
             got += w
             per_script[name] = (n, pct(w, n))
-    asm = read_csv(DATA / 'source_asm_inventory.csv')
+    asm = read_csv(ANALYSIS / 'source_asm_inventory.csv')
     pmap = {r['name']: r for r in read_csv(PORT_MAP) if r['kind'] == 'asm'}
     dirs = defaultdict(lambda: [0, 0.0, 0])           # dir -> lines, ported lines, files
     mapped = []

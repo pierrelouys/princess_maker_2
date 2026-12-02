@@ -35,6 +35,7 @@ from bbcheck import unlock, load_builtins_exe           # noqa: E402
 import recompile_indicator as ri                        # noqa: E402
 
 DATA = ROOT / 'data'
+ANALYSIS = ROOT / 'analysis'
 REPORT = ROOT / 'docs' / 'load-exits.md'
 LOAD_RE = re.compile(r'\bLOAD\s*\(\s*"([^"\r\n]*)"')
 LABEL_RE = re.compile(r'^\*([A-Za-z0-9_$+-]+)')
@@ -44,7 +45,7 @@ def script_texts() -> dict[str, str]:
     """script name -> decoded text (latin1), for every script of the manifest"""
     out: dict[str, str] = {}
     libs: dict[str, tuple[bytes, object]] = {}
-    for row in ri.read_csv(DATA / 'script_member_manifest.csv'):
+    for row in ri.read_csv(ANALYSIS / 'script_member_manifest.csv'):
         lib = row['library']
         if lib not in libs:
             raw = (DATA / lib).read_bytes()
@@ -328,7 +329,7 @@ def native_items(m: dict) -> list[dict]:
     allsrc = '\n'.join(p.read_text(errors='replace') for p in sorted(ri.SRC.glob('*.c')))
     rows = ri.read_csv(ri.PORT_MAP)
     pm = {r['name']: r for r in rows if r['kind'] == 'asm'}
-    inv = {r['path']: int(r['lines']) for r in ri.read_csv(DATA / 'source_asm_inventory.csv')}
+    inv = {r['path']: int(r['lines']) for r in ri.read_csv(ANALYSIS / 'source_asm_inventory.csv')}
     use: Counter = Counter()                                  # primitive -> calls in wired scripts
     for s_ in m['wired']:
         for (p_, _a), n_ in calls_of(m['texts'].get(s_, ''), m['prims']).items():
@@ -558,7 +559,7 @@ def measure(pc98: Path | None = None) -> dict:
                             'missing': Counter({k: n for k, n in c.items() if is_missing(k[0], k[1], bound, cases)})}
     import asm_classify
     pc = pc98 or (Path(os.environ['PM2_PC98_SRC']) if os.environ.get('PM2_PC98_SRC') else None)
-    asmcls = asm_classify.classify(pc, [r['path'] for r in ri.read_csv(DATA / 'source_asm_inventory.csv')]) if pc else {}
+    asmcls = asm_classify.classify(pc, [r['path'] for r in ri.read_csv(ANALYSIS / 'source_asm_inventory.csv')]) if pc else {}
     return {'reach_all': reach_all, 'asmcls': asmcls, 'refs': refs, 'texts': texts, 'prims': prims, 'depths': depths, 'wired': wired, 'exits': exits, 'targets': targets, 'bound': bound,
             'per_script': per_script, 'cases': cases, 'vars': variable_blockers(texts, wired)}
 
@@ -574,7 +575,7 @@ def report(m: dict, top: int = 30, doc: dict | None = None) -> str:
          'the wired scripts. See the tool for how sub-calls are counted.', '']
 
     ind = ri.measure()
-    nun = sum(1 for r in ri.read_csv(DATA / 'source_asm_inventory.csv') if r['path'] not in {x['name'] for x in ri.read_csv(ri.PORT_MAP) if x['kind'] == 'asm'})
+    nun = sum(1 for r in ri.read_csv(ANALYSIS / 'source_asm_inventory.csv') if r['path'] not in {x['name'] for x in ri.read_csv(ri.PORT_MAP) if x['kind'] == 'asm'})
     L += ['## Completeness: read this before "0 blockers"', '',
           f'Script calls native: {ind["script_pct"]:.1f}%. Native source ported: **{ind["native_pct"]:.1f}%** of {ind["nl"]:,} lines '
           f'({nun} of {ind["nfiles"]} assembly files have no port row at all). Zero script blockers means only that the wired scripts '

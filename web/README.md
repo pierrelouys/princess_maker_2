@@ -1,6 +1,6 @@
 # Browser build
 
-`./build.sh web` (also part of `./build.sh all` / `./build.sh release`; on Windows `build.bat web`) writes `pm2_web/`: `index.html`, `pm2.js`, `pm2.wasm`.
+`bash build.sh web` (also part of `bash build.sh all` / `bash build.sh release`; on Windows `build.bat web`) writes `pm2_web/`: `index.html`, `pm2.js`, `pm2.wasm`.
 Put that folder on any static host (GitHub Pages works: no special headers, no service worker, no server code) or try it locally with
 `python3 -m http.server -d pm2_web`.
 

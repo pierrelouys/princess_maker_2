@@ -1,7 +1,5 @@
-/data/*
-!/data/ICON0.png
-!/data/pm2port.ico
-!/data/icon_original.png
+/data/
+/analysis/
 /disasm/*
 build/
 *.o
@@ -22,3 +20,4 @@ EBOOT_PLAIN.PBP
 .toolchain/
 pm2_web/
 PRINCESS_MAKER_2/
+PRINCESS_MAKER_2_*/

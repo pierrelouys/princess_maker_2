@@ -85,7 +85,7 @@ Goal: the PSP renders entirely on the GE (PSP-only backend, step 2). Step 1 make
   tournament window), and `EETN01`, `EETN02`, `EETN05`, `EETN06` (not in the data, see above).
 
 ## PSPLINK added (2026-11-26; nothing compiled)
-`tools/psplink/` (run.sh, README, WSL/udev helpers, `attach-psp-wsl.ps1` kept), `objs` target in `psp/Makefile`, `./build.sh psplink`,
+`tools/psplink/` (run.sh, README, WSL/udev helpers, `attach-psp-wsl.ps1` kept), `objs` target in `psp/Makefile`, `bash build.sh psplink`,
 `PM2_PSP/` staging folder (gitignored). See `docs/targets.md`, "PSPLINK". No game code changed: the recompile indicator is unchanged (55.5%).
 
 ## Settings file, log switch, perf line, PSP libs (2026-11-26; nothing compiled)

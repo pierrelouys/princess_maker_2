@@ -1,0 +1,1 @@
+Drop the data from the DOS version of Princess Maker 2 in here: the files of the English release, including LIBINDEX.DIR.

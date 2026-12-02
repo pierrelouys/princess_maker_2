@@ -3,7 +3,7 @@
 `pm2.exe` runs the English DOS release of Princess Maker 2. The game files are not included.
 
 1. Keep `pm2.exe` and `SDL2.dll` together.
-2. Put the original game files in a `data/` folder next to `pm2.exe` (the folder that holds `LIBINDEX.DIR`), or set the `PM2_DATA`
+2. Drop the original game files into the `data/` folder next to `pm2.exe` (the folder that holds `LIBINDEX.DIR`; the sound banks `PM2GM*.PHD/.PBD` are already in it), or set the `PM2_DATA`
    environment variable to that folder.
 3. Run `pm2.exe` from this folder.
 

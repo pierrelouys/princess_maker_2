@@ -9,14 +9,14 @@ PSPLINK/USB-host workflow adapted from a working implementation in another proje
 - WSL2: `usbipd-win` on Windows. The PowerShell helper does the one-time privileged `usbipd bind` (one UAC prompt)
   and attaches the PSP to WSL.
 - Linux/WSL: `usbhostfs_pc` runs without sudo when the PSP USB node is accessible, otherwise sudo is requested.
-  `./tools/psplink/install-udev-rule.sh` installs the udev rule once.
+  `bash tools/psplink/install-udev-rule.sh` installs the udev rule once.
 
 ## Run
 From the project root (original DOS files in `data/`):
 
 ```sh
-./tools/psplink/run.sh --build-only
-./tools/psplink/run.sh
+bash tools/psplink/run.sh --build-only
+bash tools/psplink/run.sh
 ```
 
 What it does: compiles the PSP objects once (`make -C psp -j$(nproc) objs`), links them twice (PRX with the PSPSDK PRX

@@ -5,7 +5,7 @@
               listing) and `src/log.h`.
 - `psp/`      native PSP: `Makefile`, `src/platform_psp.c`, `src/log_psp.c`.
 - `src/`      the generic target is the shared code plus its SDL2 backend `platform_sdl.c`, `log_sdl.c` (no own folder: only the PSP is a separate platform). Built by `../CMakeLists.txt`.
-- `build.sh`, `build.bat`, `cmake/mingw-w64-x86_64.cmake`, `cmake/wasi.cmake`: build scripts (`./build.sh web`: browser target, see `web/README.md`).
+- `build.sh`, `build.bat`, `cmake/mingw-w64-x86_64.cmake`, `cmake/wasi.cmake`: build scripts (`bash build.sh web`: browser target, see `web/README.md`).
 
 PSP-only code inside shared files is under `#ifdef PSP` (defined by `psp/Makefile`, and by `common.h` when the
 compiler defines `__PSP__`). SDL-only code is under `PM2_SDL` (defined by CMake); today that is the
@@ -21,7 +21,7 @@ compiler defines `__PSP__`). SDL-only code is under `PM2_SDL` (defined by CMake)
   `README.md`).
 
 ## Building
-`./build.sh [psp|win|web|all|release|psplink|clean]` (default: psp; `release` builds everything and packages `PRINCESS_MAKER_2/`; `all` also builds the Tab fast-forward debug aid into win / web and launches the PSP build through PSPLINK)
+`bash build.sh [psp|win|web|all|release|psplink|clean]` (default: psp; `release` builds everything and packages `PRINCESS_MAKER_2_YYYYMMDD/`; `all` also builds the Tab fast-forward debug aid into win / web and launches the PSP build through PSPLINK)
 
 - psp: needs the PSPDEV toolchain (`psp-config` on PATH) with sceSasCore support (`pspsascore.h`, `-lpspsascore`). Output: `EBOOT.PBP` in the project root.
 - win on Windows: install MSYS2, then in a MINGW64 shell
@@ -33,7 +33,7 @@ compiler defines `__PSP__`). SDL-only code is under `PM2_SDL` (defined by CMake)
   holds `LIBINDEX.DIR`.
 
 ## PSPLINK
-`./build.sh psplink` or `tools/psplink/run.sh [--build-only]` (PSP target only; docs in `tools/psplink/README.md`): compiles the PSP
+`bash build.sh psplink` or `bash tools/psplink/run.sh [--build-only]` (PSP target only; docs in `tools/psplink/README.md`): compiles the PSP
 objects once (`make -C psp objs`, `-j$(nproc)`), links a PRX (PSPSDK PRX linker script) and a plain ELF -> `EBOOT.PBP` from the same
 objects (only the link step differs), and stages `PM2_PSP/` = `host0:/`: `PM2PORT.prx`, `PM2PORT.elf` (symbols), `EBOOT.PBP`,
 `README.md`, `data/`. Without `--build-only` it starts `usbhostfs_pc`, does `cd host0:/` (the game finds `data/` through cwd),

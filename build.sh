@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
 # Build the Princess Maker 2 port.
 #
-#   ./build.sh            native PSP target (default)             -> EBOOT.PBP in the project root
-#   ./build.sh all        every target (win and web with the Tab fast-forward debug aid), package PRINCESS_MAKER_2/, then run the PSP build through PSPLINK
-#   ./build.sh release    every target without the debug aid, package PRINCESS_MAKER_2/ (no PSPLINK)
-#   ./build.sh win        generic target for Windows 10  -> pm2.exe + SDL2.dll in the project root
-#   ./build.sh psp        native PSP target              -> EBOOT.PBP in the project root
-#   ./build.sh web        browser target (WebAssembly)   -> pm2_web/ (index.html, pm2.js, pm2.wasm): any static web server, e.g. GitHub Pages
-#   ./build.sh psplink    PSP only: PRX + EBOOT into PM2_PSP/ for PSPLINK (build and stage, no launch; see tools/psplink/)
-#   ./build.sh clean      remove build output
+#   bash build.sh            native PSP target (default)             -> EBOOT.PBP in the project root
+#   bash build.sh all        every target (win and web with the Tab fast-forward debug aid), package PRINCESS_MAKER_2_YYYYMMDD/, then run the PSP build through PSPLINK
+#   bash build.sh release    every target without the debug aid, package PRINCESS_MAKER_2_YYYYMMDD/ (no PSPLINK)
+#   bash build.sh win        generic target for Windows 10  -> pm2.exe + SDL2.dll in the project root
+#   bash build.sh psp        native PSP target              -> EBOOT.PBP in the project root
+#   bash build.sh web        browser target (WebAssembly)   -> pm2_web/ (index.html, pm2.js, pm2.wasm): any static web server, e.g. GitHub Pages
+#   bash build.sh psplink    PSP only: PRX + EBOOT into PM2_PSP/ for PSPLINK (build and stage, no launch; see tools/psplink/)
+#   bash build.sh clean      remove build output
 #
 # Both results land next to data/, where the game looks for the original files.
 #
@@ -25,8 +25,9 @@
 ROOT="$(cd "$(dirname "$0")" && pwd)"
 JOBS="${JOBS:-$(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo "${NUMBER_OF_PROCESSORS:-4}")}"
 WHAT="${1:-psp}"
-RELEASE="$ROOT/PRINCESS_MAKER_2"
-FASTFWD=OFF          # ON for ./build.sh all
+STAMP="$(date +%Y%m%d)"
+RELEASE="$ROOT/PRINCESS_MAKER_2_$STAMP"       # 26 characters; every release folder name stays under 31
+FASTFWD=OFF          # ON for bash build.sh all
 built_psp=0; built_win=0; built_web=0
 
 build_psp() {
@@ -35,7 +36,7 @@ build_psp() {
         echo "psp-config not found: install the PSPDEV toolchain and put it on PATH." >&2
         return 1
     fi
-    [ -f "$ROOT/data/ICON0.png" ] || { echo "data/ICON0.png missing (XMB icon, packed into EBOOT.PBP)." >&2; return 1; }
+    [ -f "$ROOT/assets/ICON0.png" ] || { echo "assets/ICON0.png missing (XMB icon, packed into EBOOT.PBP)." >&2; return 1; }
     make -C "$ROOT/psp" -j"$JOBS" || return 1
     echo "PSP: $ROOT/EBOOT.PBP"
 }
@@ -43,7 +44,7 @@ build_psp() {
 build_win() {
     echo "== Windows (generic SDL2) =="
     command -v cmake >/dev/null 2>&1 || { echo "cmake not found." >&2; return 1; }
-    [ -f "$ROOT/data/pm2port.ico" ] || { echo "data/pm2port.ico missing (embedded as the exe icon)." >&2; return 1; }
+    [ -f "$ROOT/assets/pm2port.ico" ] || { echo "assets/pm2port.ico missing (embedded as the exe icon)." >&2; return 1; }
     local B="$ROOT/build/win" gen=() extra=() dll=""
     local sys; sys="$(uname -s)"
     if command -v ninja >/dev/null 2>&1; then gen=(-G Ninja); fi
@@ -204,26 +205,39 @@ build_web() {
     echo "Web: $O (serve it from any static web server; the page asks for the game files once)"
 }
 
-# Release folder: one subfolder per target built in this run, each with its own README and licence files. Game data is never
-# included, and neither is the PSPLink PRX (that lives in PM2_PSP/, which is a separate thing).
+# Release folder PRINCESS_MAKER_2_YYYYMMDD: one subfolder per target built in this run (PM2_PSP_, PM2_WIN_, PM2_WEB_ + YYYYMMDD), each with
+# its own README, LICENSE and notices. The PSP and Windows folders also get a data/ folder with the two General MIDI sound banks from assets/
+# and a note on where the DOS files go (the web version asks the browser for them instead). Game data is never included, and neither is the PSPLink PRX (that lives in PM2_PSP/,
+# which is a separate thing). Older dated release folders are deleted first.
 package_release() {
-    local t d
+    local t d name
     echo "== Package =="
-    rm -rf "$RELEASE"
+    rm -rf "$ROOT/PRINCESS_MAKER_2" "$ROOT"/PRINCESS_MAKER_2_[0-9]*
     for t in psp windows web; do
         case "$t" in
-            psp)     [ "$built_psp" = 1 ] || continue; d="$RELEASE/psp";     mkdir -p "$d" && cp -f "$ROOT/EBOOT.PBP" "$d/" || return 1 ;;
-            windows) [ "$built_win" = 1 ] || continue; d="$RELEASE/windows"; mkdir -p "$d" && cp -f "$ROOT/pm2.exe" "$d/" || return 1
-                     [ -f "$ROOT/SDL2.dll" ] && cp -f "$ROOT/SDL2.dll" "$d/" ;;
-            web)     [ "$built_web" = 1 ] || continue; d="$RELEASE/web";     mkdir -p "$d" && cp -f "$ROOT/pm2_web/"* "$d/" || return 1 ;;
+            psp)     [ "$built_psp" = 1 ] || continue; name="PM2_PSP_$STAMP" ;;
+            windows) [ "$built_win" = 1 ] || continue; name="PM2_WIN_$STAMP" ;;
+            web)     [ "$built_web" = 1 ] || continue; name="PM2_WEB_$STAMP" ;;
         esac
+        [ "${#name}" -le 31 ] || { echo "release folder name too long: $name" >&2; return 1; }
+        d="$RELEASE/$name"; mkdir -p "$d" || return 1
+        case "$t" in
+            psp)     cp -f "$ROOT/EBOOT.PBP" "$d/" || return 1 ;;
+            windows) cp -f "$ROOT/pm2.exe" "$d/" || return 1
+                     [ -f "$ROOT/SDL2.dll" ] && cp -f "$ROOT/SDL2.dll" "$d/" ;;
+            web)     cp -f "$ROOT/pm2_web/"* "$d/" || return 1 ;;
+        esac
+        if [ "$t" != web ]; then
+            mkdir -p "$d/data" && cp -f "$ROOT/tools/release/data.txt" "$d/data/DROP_DOS_DATA_HERE.txt" || return 1
+            cp -f "$ROOT"/assets/PM2GM.PHD "$ROOT"/assets/PM2GM.PBD "$ROOT"/assets/PM2GM2.PHD "$ROOT"/assets/PM2GM2.PBD "$d/data/" || return 1
+        fi
         cp -f "$ROOT/tools/release/$t.md" "$d/README.md" && cp -f "$ROOT/LICENSE" "$ROOT/THIRD_PARTY_NOTICES.md" "$d/" || return 1
     done
     echo "Release: $RELEASE"
 }
 
 do_clean() {
-    rm -rf "$RELEASE" "$ROOT/pm2_web" "$ROOT/build" "$ROOT/pm2.exe" "$ROOT/SDL2.dll" "$ROOT/EBOOT.PBP" "$ROOT/PM2_PSP"
+    rm -rf "$ROOT/PRINCESS_MAKER_2" "$ROOT"/PRINCESS_MAKER_2_[0-9]* "$ROOT/pm2_web" "$ROOT/build" "$ROOT/pm2.exe" "$ROOT/SDL2.dll" "$ROOT/EBOOT.PBP" "$ROOT/PM2_PSP"
     make -C "$ROOT/psp" clean >/dev/null 2>&1 || true
 }
 

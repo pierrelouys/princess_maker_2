@@ -29,14 +29,14 @@ if(ANDROID)
 else()
   set(PM2_SOURCES ${PM2_CORE} ${PM2_SDL_BACKEND})
   if(WIN32)
-    enable_language(RC)                 # exe icon: src/pm2.rc, the .ico is found through the data/ include path below
-    set_source_files_properties(src/pm2.rc PROPERTIES OBJECT_DEPENDS ${CMAKE_SOURCE_DIR}/data/pm2port.ico)
+    enable_language(RC)                 # exe icon: src/pm2.rc, the .ico is found through the assets/ include path below
+    set_source_files_properties(src/pm2.rc PROPERTIES OBJECT_DEPENDS ${CMAKE_SOURCE_DIR}/assets/pm2port.ico)
     list(APPEND PM2_SOURCES src/pm2.rc)
   endif()
   add_executable(pm2 ${PM2_SOURCES})
 endif()
 
-target_include_directories(pm2 PRIVATE src ${CMAKE_BINARY_DIR} $<$<COMPILE_LANGUAGE:RC>:${CMAKE_SOURCE_DIR}/data>)
+target_include_directories(pm2 PRIVATE src ${CMAKE_BINARY_DIR} $<$<COMPILE_LANGUAGE:RC>:${CMAKE_SOURCE_DIR}/assets>)
 
 # Build stamp for the log (UTC): buildinfo_gen.h is rewritten on every build, and buildinfo.c depends on it.
 file(WRITE ${CMAKE_BINARY_DIR}/buildinfo_gen.h "#define PM2_BUILD_STAMP \"(not built yet)\"\n")

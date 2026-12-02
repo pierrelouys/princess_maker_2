@@ -27,6 +27,14 @@ Because the engine is plain C behind one small platform layer (`src/platform.h`)
 
 The Android branch in `CMakeLists.txt` is an untested sketch.
 
+![The PSP build: the calendar, the girl's room and the "Decide schedule:" prompt](docs/img/20261128022753.png)
+
+*The PSP build (480 x 272): the main screen with the calendar, the girl's room and the "Decide schedule:" prompt.*
+
+![The Windows build: a monster on the map and the dialogue box](docs/img/pm2port_win.PNG)
+
+*The Windows build (SDL2): a monster on the map, with the dialogue box open.*
+
 ## Audio
 
 - **FM** (default): software emulation of the original PC-98/DOS FM music driver.
@@ -40,9 +48,9 @@ Neither sounds like the original yet; this is tracked in `docs/TODO.md`.
 
 You need the English DOS game files. Put them in a `data/` folder next to the program (the folder that holds `LIBINDEX.DIR`).
 
-- **PSP:** copy `psp/EBOOT.PBP` from the release to `ms0:/PSP/GAME/<any name>/` and put `data/` beside it. A custom firmware is required.
+- **PSP:** copy the `PM2_PSP_YYYYMMDD/` folder from the release to `ms0:/PSP/GAME/` and drop the DOS files into its `data/` folder. A custom firmware is required.
   The analog stick moves the mouse cursor used by some windows.
-- **Windows:** run `pm2.exe` from the folder that contains `data/`, or set `PM2_DATA` to the folder with `LIBINDEX.DIR`.
+- **Windows:** run `pm2.exe` from the folder that contains `data/` (`PM2_WIN_YYYYMMDD/` in the release, whose `data/` folder already has the sound banks), or set `PM2_DATA` to the folder with `LIBINDEX.DIR`.
 - **Browser:** serve `web/` from any static host (`python3 -m http.server -d web` works locally). The page asks for the game files on the
   first visit and keeps them in your browser; nothing is uploaded.
 
@@ -52,16 +60,32 @@ C / V / Q / E = Triangle / Square / L / R, F11 or Alt+Enter = full screen. A gam
 Settings are in the title menu and are saved to `PM2PORT.CFG` next to the program: audio (FM or GM), sound bank, units (metric or
 imperial), screen filter, text softening and text scrolling.
 
+## Screen filtering on the PSP
+
+The game draws a 640 x 400 picture and the PSP screen shows it at about 0.68 of that size. The art is dithered, so a plain downscale turns
+the dithering into moiré, and the filters that remove the moiré blur the text. Every option picks a different point between the two. The
+filter is chosen under Settings in the title menu and is saved as `filter=` in `PM2PORT.CFG`.
+
+| `filter=` | What it does | Cost | Drawbacks |
+|---|---|---|---|
+| `nearest` | Takes the nearest source pixel. | Free. | Text is unreadable, and the dithering turns into moiré. |
+| `linear` (default) | One bilinear pass. | Almost free. | Blurs everything, text and art alike. |
+| `box` | Averages the picture 2 x 2 down to half size, then scales that to the screen. | An extra pass. | Too blurry. It will probably be removed soon. |
+| `blend` | The sharp bilinear picture with the `box` picture laid over it. `soften=0..100` sets how much of the `box` picture is used (default 35). | An extra pass. | Adjustable: a low `soften` keeps the text sharp but lets the moiré back in, a high one is as blurry as `box`. |
+| `catmull` | A Catmull-Rom low-pass that removes the one-pixel dither checker and keeps edges and text sharp. | Slows everything to a crawl. | Best quality, but the picture comes out too dark. |
+
+The Windows and browser versions only have `nearest` and `linear`; the other three count as `linear` there.
+
 ## Building
 
 ```sh
-./build.sh            # PSP: EBOOT.PBP
-./build.sh win        # Windows: pm2.exe + SDL2.dll
-./build.sh web        # browser: pm2_web/
-./build.sh release    # all of the above (no debug aids), packaged in PRINCESS_MAKER_2/
-./build.sh all        # like release but with the Tab fast-forward, then run the PSP build through PSPLink
-./build.sh psplink    # PSPLink PRX staged in PM2_PSP/, no launch
-./build.sh clean
+bash build.sh            # PSP: EBOOT.PBP
+bash build.sh win        # Windows: pm2.exe + SDL2.dll
+bash build.sh web        # browser: pm2_web/
+bash build.sh release    # all of the above (no debug aids), packaged in PRINCESS_MAKER_2_YYYYMMDD/
+bash build.sh all        # like release but with the Tab fast-forward, then run the PSP build through PSPLink
+bash build.sh psplink    # PSPLink PRX staged in PM2_PSP/, no launch
+bash build.sh clean
 ```
 
 - **PSP** needs the PSPDEV toolchain (`psp-config` on PATH) with `pspsascore.h`.
@@ -70,11 +94,16 @@ imperial), screen filter, text softening and text scrolling.
 - **Browser** needs CMake, a clang that targets WebAssembly with `wasm-ld`, a WASI sysroot and `wasm-opt`. Missing packages are installed
   with the system package manager. Details in `web/README.md`.
 
-`PRINCESS_MAKER_2/` contains one folder per target built (`psp/`, `windows/`, `web/`), each with its own README, `LICENSE` and
-`THIRD_PARTY_NOTICES.md`. It never contains game data. The PSPLink PRX is not part of it; PSPLink uses `PM2_PSP/` (see
+`PRINCESS_MAKER_2_YYYYMMDD/` (today's date; older dated folders are deleted) contains one folder per target built: `PM2_PSP_YYYYMMDD/`,
+`PM2_WIN_YYYYMMDD/` and `PM2_WEB_YYYYMMDD/`. Each has its own README, `LICENSE` and `THIRD_PARTY_NOTICES.md`. The PSP and Windows folders
+also have a `data/` folder that already holds the two sound banks, with a note saying to drop the DOS version's files in there; the browser version asks for them on
+the first visit. The release never contains game data. The PSPLink PRX is not part of it; PSPLink uses `PM2_PSP/` (see
 `tools/psplink/README.md`).
 
-`./build.sh all` builds the Windows and browser versions with a hold-Tab fast-forward debug aid (`-DPM2_FASTFWD=ON`); `release` and the
+`assets/` holds the XMB icon, the Windows exe icon and the two General MIDI sound banks (`PM2GM.PHD/.PBD` from TimGM6mb, `PM2GM2.PHD/.PBD` from Merlin Gold). `analysis/` (git-ignored) is where the scripts in `tools/` keep the CSVs they
+generate and read; nothing in the build needs it.
+
+`bash build.sh all` builds the Windows and browser versions with a hold-Tab fast-forward debug aid (`-DPM2_FASTFWD=ON`); `release` and the
 single-target builds leave it out.
 
 More: `docs/targets.md` (target layout, adding a platform), `docs/WORKFLOW.md` (scope and priorities).

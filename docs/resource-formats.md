@@ -98,7 +98,7 @@ The user confirmed that the eight `.GNX` files in the supplied package are save 
 | `.COM` | 4 | treat as legacy DOS payloads unless proved to be data; never execute on PSP |
 | `.EFC` | 1 | determine effect-event/timing format and links to resource IDs |
 
-Counts and library membership are in `../data/lbx_members.csv`; no original payloads are included. These classifications are provisional, based on suffixes and the source project's module naming.
+Counts and library membership are in `../analysis/lbx_members.csv`; no original payloads are included. These classifications are provisional, based on suffixes and the source project's module naming.
 
 ## 6. Conversion strategy
 
