@@ -93,6 +93,8 @@ bash build.sh clean
   package when cross-compiling (set `SDL2_MINGW_DIR`).
 - **Browser** needs CMake, a clang that targets WebAssembly with `wasm-ld`, a WASI sysroot and `wasm-opt`. Missing packages are installed
   with the system package manager. Details in `web/README.md`.
+- **GitHub Pages:** `.github/workflows/pages.yml` builds the browser version with `bash build.sh web` and publishes it on every push to `main`.
+  Set Settings > Pages > Source to "GitHub Actions" once. The published site contains no game data; it asks each visitor for the files.
 
 `PRINCESS_MAKER_2_YYYYMMDD/` (today's date; older dated folders are deleted) contains one folder per target built: `PM2_PSP_YYYYMMDD/`,
 `PM2_WIN_YYYYMMDD/` and `PM2_WEB_YYYYMMDD/`. Each has its own README, `LICENSE` and `THIRD_PARTY_NOTICES.md`. The PSP and Windows folders
