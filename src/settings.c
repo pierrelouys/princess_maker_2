@@ -3,14 +3,20 @@
 
 #define CFG_NAME "PM2PORT.CFG"
 
-#ifdef PSP
+#ifdef PM2_WEB
+#define FILTER_DEFAULT FLT_LINEAR       /* the browser scales: smooth (bilinear) unless the player picks pixelated */
+#define LOG_DEFAULT 0                   /* the log file is not kept in the browser (pm2.js), so there is nowhere for it to go */
+#elif defined(PSP)
 #define FILTER_DEFAULT FLT_LINEAR
 #else
 #define FILTER_DEFAULT FLT_NEAREST      /* what the SDL build did before the setting existed: whole-number scale, no filter */
 #endif
+#ifndef LOG_DEFAULT
+#define LOG_DEFAULT 1
+#endif
 static const char *const FLT_NAME[FLT_COUNT] = { "nearest", "linear", "box", "blend", "catmull" };
 
-Settings g_set = { 0, 1, 0, FILTER_DEFAULT, 35, 1, 0, 0 };
+Settings g_set = { 0, LOG_DEFAULT, 0, FILTER_DEFAULT, 35, 1, 0, 0 };
 
 static int g_mopi_in_file;          /* mopi is a hidden developer key: settings_save writes it back only if the file had it */
 
@@ -40,7 +46,7 @@ void settings_load(void)
     char line[96];
     FILE *f;
     g_set.audio = 0;
-    g_set.log = 1;
+    g_set.log = LOG_DEFAULT;
     g_set.imperial = 0;
     g_set.filter = FILTER_DEFAULT;
     g_set.soften = 35;
