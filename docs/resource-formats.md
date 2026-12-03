@@ -15,7 +15,7 @@ Footer, final six bytes:
 
 Let `count` be the member count and `dir_start = file_size - 6 - count * 20`. The footer's `payload_end` must equal `dir_start`. There are `count` fixed 20-byte entries starting at `dir_start`, each made of a 12-byte DOS name, a 32-bit little-endian byte offset, and a 32-bit little-endian size.
 
-The reader checks names, bounds, order, contiguity, and duplicate names; `tools/extract_lbx.py` lists and extracts one member. The new `prime2.zip` input already contains these members unpacked, so no LBX unpacker is needed for the next stages.
+The reader checks names, bounds, order, contiguity, and duplicate names; `python tools/lbx.py list|extract|check` lists a library, extracts one member, or checks that every library under a folder parses and every script unwraps. The new `prime2.zip` input already contains these members unpacked, so no LBX unpacker is needed for the next stages.
 
 ## 2. Wrapped `.TXT` script stream
 

@@ -55,4 +55,29 @@ class LbxReaderTests(unittest.TestCase):
         b = make_archive([('A.TXT', b'1'), ('a.txt', b'2')])
         with self.assertRaises(mod.LbxFormatError): mod.parse_lbx(b)
 
+class LbxCheckTests(unittest.TestCase):
+    def run_check(self, entries_by_file):
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            for name, entries in entries_by_file.items():
+                (Path(d) / name).write_bytes(make_archive(entries))
+            return mod.check(Path(d))
+
+    def test_good_library_has_no_problems(self):
+        libs, members, scripts, problems = self.run_check({'A.LBX': [('X.BIN', b'12'), ('Y.BIN', b'345')]})
+        self.assertEqual((libs, members, scripts, problems), (1, 2, 0, []))
+
+    def test_bad_script_and_bad_library_are_reported(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / 'T.LBX').write_bytes(make_archive([('S.TXT', b'not a wrapped script')]))
+            (Path(d) / 'B.LBX').write_bytes(b'garbage')
+            libs, members, scripts, problems = mod.check(Path(d))
+        self.assertEqual((libs, scripts), (2, 0))
+        self.assertEqual(len(problems), 2)
+
+    def test_no_libraries_is_a_problem(self):
+        self.assertEqual(self.run_check({})[3][0][:7], 'no .LBX')
+
+
 if __name__ == '__main__': unittest.main()

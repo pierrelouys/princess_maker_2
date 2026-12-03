@@ -7,6 +7,10 @@ height, compressed-size. Type 2 carries four 1-bit color planes. Type 3 normally
 carries a transparency mask immediately before the matching type-2 image.
 
 Coordinates in headers are byte columns, so x-pixels = x-byte * 8.
+
+  pt1_to_png.py FILE.PT1... -o OUTDIR           one PNG per image record
+  pt1_to_png.py FILE.PT1... --stitch -o F.png   all records on one canvas at their x/y
+  pt1_to_png.py FILE_OR_DIR... --check          decode only, print totals, exit 1 on any error (palette-only files are counted, not errors)
 """
 from __future__ import annotations
 
@@ -226,6 +230,49 @@ def decode_file(path: Path) -> list[tuple[Record, Image.Image, str]]:
     return images_from_records(parse_pt1(path.read_bytes()))
 
 
+def is_palette_control(data: bytes) -> bool:
+    """True for files made entirely of type-4 non-image palette records."""
+    if len(data) < 12:
+        return False
+    offset = 0
+    count = 0
+    while offset < len(data):
+        if offset + 12 > len(data):
+            return False
+        kind, _x, _y, width, height, length = struct.unpack_from("<6H", data, offset)
+        if kind != 4 or width != 0 or height != 0 or length == 0:
+            return False
+        end = offset + 12 + length
+        if end > len(data):
+            return False
+        offset = end
+        count += 1
+    return count > 0 and offset == len(data)
+
+
+def check_files(paths: list[Path]) -> int:
+    """Decode every .PT1 (directories are searched recursively) without rendering; print totals. 0 = no errors."""
+    files: list[Path] = []
+    for path in paths:
+        files.extend(sorted(q for q in path.rglob("*") if q.is_file() and q.suffix.upper() == ".PT1") if path.is_dir() else [path])
+    images = palette = outputs = 0
+    errors: list[str] = []
+    for path in files:
+        data = path.read_bytes()
+        if is_palette_control(data):
+            palette += 1
+            continue
+        try:
+            outputs += len(classify_records(parse_pt1(data)))
+            images += 1
+        except (PT1FormatError, ValueError) as exc:
+            errors.append(f"{path}: {exc}")
+    for line in errors:
+        print(f"ERROR {line}", file=sys.stderr)
+    print(f"{len(files)} files: {images} image files ({outputs} images), {palette} palette-only files, {len(errors)} errors")
+    return 1 if errors or not files else 0
+
+
 def parse_size(value: str) -> tuple[int, int]:
     try:
         w_s, h_s = value.lower().split("x", 1)
@@ -239,12 +286,17 @@ def parse_size(value: str) -> tuple[int, int]:
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("inputs", nargs="+", type=Path, help="one or more .PT1 files extracted from the supplied game")
-    ap.add_argument("-o", "--output", type=Path, required=True, help="PNG output in stitch mode, or output directory otherwise")
+    ap.add_argument("inputs", nargs="+", type=Path, help="one or more .PT1 files extracted from the supplied game (with --check: files or directories)")
+    ap.add_argument("-o", "--output", type=Path, help="PNG output in stitch mode, or output directory otherwise (required unless --check)")
+    ap.add_argument("--check", action="store_true", help="decode everything, write nothing, print totals")
     ap.add_argument("--stitch", action="store_true", help="place input records at their encoded x/y coordinates on one canvas")
     ap.add_argument("--size", type=parse_size, default=(640, 400), help="stitch canvas size (default: 640x400)")
     ap.add_argument("--metadata", type=Path, help="write JSON metadata report (no pixel data)")
     args = ap.parse_args(argv)
+    if args.check:
+        return check_files(args.inputs)
+    if not args.output:
+        ap.error("-o/--output is required unless --check is given")
 
     metadata: list[dict[str, object]] = []
     try:

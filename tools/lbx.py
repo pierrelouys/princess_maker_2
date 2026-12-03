@@ -9,11 +9,19 @@ Observed layout (validated against all supplied English .LBX files):
 
 This is a conservative reader: every offset, extent, ordering constraint, and name is checked.
 It does not decode the internal PT1/TXT/MMD/etc. member formats.
+
+Command line:
+  python tools/lbx.py list LIB.LBX                  members: name, offset, size
+  python tools/lbx.py extract LIB.LBX MEMBER -o F   write one member to F
+  python tools/lbx.py check DIR                     every *.LBX under DIR must parse and every .TXT member must unwrap
+                                                    (tools/unwrap_script.py); prints totals, exit 1 on any problem
 """
 from __future__ import annotations
+import argparse
 from dataclasses import dataclass
 from pathlib import Path
 import struct
+import sys
 
 ENTRY_SIZE = 20
 FOOTER_SIZE = 6
@@ -114,3 +122,68 @@ def extract_member(library_path: Path, name: str, output_path: Path) -> LbxMembe
     output_path.parent.mkdir(parents=True, exist_ok=True)
     output_path.write_bytes(payload)
     return member
+
+
+def check(root: Path) -> tuple[int, int, int, list[str]]:
+    """Parse every .LBX under root and unwrap every .TXT member. Returns (libraries, members, scripts, problems)."""
+    here = str(Path(__file__).resolve().parent)
+    if here not in sys.path:
+        sys.path.insert(0, here)
+    from unwrap_script import unwrap_script
+    libs = sorted(root.rglob("*.LBX"))
+    members = scripts = 0
+    problems: list[str] = []
+    if not libs:
+        problems.append(f"no .LBX files under {root}")
+    for lib in libs:
+        try:
+            data, archive = read_lbx(lib)
+        except (OSError, LbxFormatError) as exc:
+            problems.append(f"{lib.name}: {exc}")
+            continue
+        members += len(archive.members)
+        for m in archive.members:
+            if not m.name.upper().endswith(".TXT"):
+                continue
+            try:
+                unwrap_script(extract_member_bytes(data, archive, m.name))
+                scripts += 1
+            except ValueError as exc:
+                problems.append(f"{lib.name}/{m.name}: {exc}")
+    return len(libs), members, scripts, problems
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    s_list = sub.add_parser("list", help="list the members of one library")
+    s_list.add_argument("library", type=Path)
+    s_ext = sub.add_parser("extract", help="extract one member")
+    s_ext.add_argument("library", type=Path)
+    s_ext.add_argument("member", help="exact DOS member name (case-insensitive)")
+    s_ext.add_argument("-o", "--out", type=Path, required=True)
+    s_chk = sub.add_parser("check", help="parse every library under DIR and unwrap every script")
+    s_chk.add_argument("root", type=Path)
+    a = ap.parse_args(argv)
+    try:
+        if a.cmd == "list":
+            _, archive = read_lbx(a.library)
+            for m in archive.members:
+                print(f"{m.name}\t{m.offset}\t{m.size}")
+        elif a.cmd == "extract":
+            m = extract_member(a.library, a.member, a.out)
+            print(f"extracted {m.name}: {m.size} bytes -> {a.out}")
+        else:
+            libs, members, scripts, problems = check(a.root)
+            for line in problems:
+                print(f"PROBLEM {line}", file=sys.stderr)
+            print(f"{libs} libraries, {members} members, {scripts} scripts unwrapped, {len(problems)} problems")
+            return 1 if problems else 0
+    except (OSError, LbxFormatError, KeyError) as exc:
+        print(f"lbx: error: {exc}", file=sys.stderr)
+        return 2
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

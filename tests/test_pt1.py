@@ -2,8 +2,7 @@ from __future__ import annotations
 import struct
 import unittest
 
-from tools.pt1_to_png import PT1FormatError, images_from_records, parse_pt1, record_to_image, unpack_payload
-from tools.inspect_pt1 import is_palette_control
+from tools.pt1_to_png import PT1FormatError, images_from_records, is_palette_control, parse_pt1, record_to_image, unpack_payload
 
 
 def literal_payload(raw: bytes) -> bytes:

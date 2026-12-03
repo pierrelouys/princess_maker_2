@@ -276,7 +276,7 @@ text colours right after EFC(1), and before this the roll ran on an all-black pa
 - Default text-window geometry table is in KOSO4/WIDTEXT.ASM (DEF_WDn_*).
 
 ## Kept tooling
-`tools/` (LBX, PT1, script inspection, `bbcheck.py` reference compiler, recompile indicator) and `tests/` (the pure tool tests: LBX, PT1, script unwrap, load exits, input audit; run by CI).
+`tools/` (`lbx.py` with its `list` / `extract` / `check` commands, `pt1_to_png.py` with `--check`, `unwrap_script.py`, `bbcheck.py` reference compiler, `bbtrace.py`, `gaijicheck.py`, recompile indicator, load exits, sound-bank tools) and `tests/` (the pure tool tests: LBX, PT1, script unwrap, load exits; run by CI).
 
 ## Main screen (`src/mainscr.c`) - in progress
 - `WWFRAME(n)` (WIDFULL.ASM over PT_FRMFULL): 1 = girl's room (FRMMAINL/R/M slabs, then room picture P001..P006 picked by
