@@ -16,7 +16,7 @@ BUILD_PRX = 1
 PSP_FW_VERSION = 660
 EXTRA_TARGETS = EBOOT.PBP
 EXTRA_CLEAN = ../EBOOT.PBP
-PSP_EBOOT_TITLE = Princess Maker 2 Native Port (Prototype)
+PSP_EBOOT_TITLE = Princess Maker 2
 PSP_EBOOT_ICON = ../assets/ICON0.png
 
 PSPSDK := $(shell psp-config --pspsdk-path 2>/dev/null)

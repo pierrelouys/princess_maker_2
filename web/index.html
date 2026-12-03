@@ -3,7 +3,9 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
-<title>Princess Maker 2 (native port)</title>
+<title>Princess Maker 2</title>
+<link rel="icon" type="image/png" sizes="64x64" href="favicon.png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
 <style>
   html,body{margin:0;height:100%;background:#000;color:#ddd;font:15px system-ui,sans-serif;overscroll-behavior:none;touch-action:none}
   body{display:flex;flex-direction:column;align-items:center;justify-content:center}
@@ -28,11 +30,10 @@
   <div id="setup">
     <h2>Princess Maker 2</h2>
     <p id="intro">The game files are not in this browser yet. Choose the folder that holds your copy of the English DOS game files
-       (<code>LIBINDEX.DIR</code>, the <code>*.LBX</code> files, ...) together with the sound bank files <code>PM2GM.PHD</code> /
-       <code>PM2GM.PBD</code> (and <code>PM2GM2.*</code>). They stay on this device, in the browser's storage; nothing is uploaded.
-       You can also drop the files on this page.</p>
+       (<code>LIBINDEX.DIR</code>, the <code>*.LBX</code> files, ...), or a <code>.zip</code> of that folder. The sound banks are included with this page. Everything stays on this device, in the browser's storage; nothing is uploaded.
+       You can also drop the files or the zip on this page.</p>
     <label class="btn">Choose folder<input id="dirpick" type="file" webkitdirectory multiple></label>
-    <label class="btn">Choose files<input id="filepick" type="file" multiple></label>
+    <label class="btn">Choose files or zip<input id="filepick" type="file" multiple></label>
     <div id="msg">Loading...</div>
     <button id="start" style="display:none">Start game</button>
     <button id="forget" style="display:none">Delete stored files and saves</button>

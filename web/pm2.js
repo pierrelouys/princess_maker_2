@@ -451,32 +451,140 @@
     $('msg').style.color = '#9c9';
     $('msg').textContent = has ? 'Game files found.' : 'Waiting for the game files.';
   }
+  /* ---- zip reading: no library; the browser's DecompressionStream does the Deflate part ---- */
+  var crcTab = null;
+  function crc32(d) {
+    var c, n, k, r = 0xFFFFFFFF;
+    if (!crcTab) {
+      crcTab = new Uint32Array(256);
+      for (n = 0; n < 256; n++) { c = n; for (k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; crcTab[n] = c >>> 0; }
+    }
+    for (n = 0; n < d.length; n++) r = crcTab[(r ^ d[n]) & 255] ^ (r >>> 8);
+    return (r ^ 0xFFFFFFFF) >>> 0;
+  }
+  function isZip(f, head) {
+    return /\.zip$/i.test(f.name) || (head.length >= 4 && head[0] === 0x50 && head[1] === 0x4B && head[2] === 3 && head[3] === 4);
+  }
+  /* the entries of a zip: [{ name, method, flags, crc, csize, usize, off }] from the central directory (which, unlike the local headers,
+     always has the real sizes, also for zips written with data descriptors) */
+  function zipEntries(z) {
+    var v = new DataView(z.buffer, z.byteOffset, z.byteLength), i, out = [];
+    for (i = z.length - 22; i >= Math.max(0, z.length - 22 - 65535); i--) if (v.getUint32(i, true) === 0x06054B50) break;
+    if (i < 0 || v.getUint32(i, true) !== 0x06054B50) throw new Error('not a zip file (no end-of-archive record)');
+    var count = v.getUint16(i + 10, true), pos = v.getUint32(i + 16, true);
+    if (count === 0xFFFF || pos === 0xFFFFFFFF) throw new Error('zip64 archives are not supported');
+    for (i = 0; i < count; i++) {
+      if (pos + 46 > z.length || v.getUint32(pos, true) !== 0x02014B50) throw new Error('damaged zip (bad central directory)');
+      var fl = v.getUint16(pos + 8, true), nl = v.getUint16(pos + 28, true), el = v.getUint16(pos + 30, true), cl = v.getUint16(pos + 32, true);
+      var nb = z.subarray(pos + 46, pos + 46 + nl);
+      out.push({
+        name: new TextDecoder((fl & 0x800) ? 'utf-8' : 'latin1').decode(nb).replace(/\\/g, '/'),
+        flags: fl, method: v.getUint16(pos + 10, true), crc: v.getUint32(pos + 16, true),
+        csize: v.getUint32(pos + 20, true), usize: v.getUint32(pos + 24, true), off: v.getUint32(pos + 42, true)
+      });
+      pos += 46 + nl + el + cl;
+    }
+    return out;
+  }
+  async function zipRead(z, e) {
+    var v = new DataView(z.buffer, z.byteOffset, z.byteLength), o = e.off;
+    if (e.flags & 1) throw new Error(e.name + ' is encrypted');
+    if (o + 30 > z.length || v.getUint32(o, true) !== 0x04034B50) throw new Error('damaged zip (bad entry for ' + e.name + ')');
+    var a = o + 30 + v.getUint16(o + 26, true) + v.getUint16(o + 28, true), raw = z.subarray(a, a + e.csize), d;
+    if (e.method === 0) d = raw.slice();
+    else if (e.method === 8) {
+      if (typeof DecompressionStream !== 'function') throw new Error('this browser cannot unpack zip files (no DecompressionStream); unzip it and choose the folder instead');
+      try { d = new Uint8Array(await new Response(new Blob([raw]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer()); }
+      catch (x) { throw new Error(e.name + ' is damaged (cannot be unpacked)'); }
+    } else throw new Error(e.name + ' uses an unsupported zip compression method (' + e.method + ')');
+    if (d.length !== e.usize || crc32(d) !== e.crc) throw new Error(e.name + ' is damaged (checksum mismatch)');
+    return d;
+  }
+  /* A zip normally holds the game inside a folder of its own (Princess_Maker_2/LIBINDEX.DIR). That folder is the game's root:
+     what is under it goes to data/, the same as when the folder itself is chosen. A zip without LIBINDEX.DIR (just the sound banks,
+     say) loses its one top-level folder, if it has exactly one. */
+  function zipRoot(names) {
+    var i, parts, top = null;
+    for (i = 0; i < names.length; i++) {
+      parts = names[i].split('/');
+      if (parts[parts.length - 1].toUpperCase() === 'LIBINDEX.DIR') { parts.pop(); return parts.join('/'); }
+    }
+    for (i = 0; i < names.length; i++) {
+      parts = names[i].split('/');
+      if (parts.length < 2) return '';
+      if (top === null) top = parts[0]; else if (top !== parts[0]) return '';
+    }
+    return top || '';
+  }
+  /* every file of the zip, as [path under data/, bytes], in the order of the archive */
+  async function zipFiles(f, onProgress) {
+    var z = new Uint8Array(await f.arrayBuffer()), ents = zipEntries(z).filter(function (e) {
+      return e.name.slice(-1) !== '/' && !/(^|\/)(__MACOSX\/|\._|\.DS_Store$)/.test(e.name);
+    });
+    var root = zipRoot(ents.map(function (e) { return e.name; })), pre = root ? root + '/' : '', out = [], i, e;
+    for (i = 0; i < ents.length; i++) {
+      e = ents[i];
+      if (pre && e.name.indexOf(pre) !== 0) continue;       /* outside the game's folder */
+      var rel = e.name.slice(pre.length).split('/');
+      rel[rel.length - 1] = rel[rel.length - 1].toUpperCase();
+      onProgress(i + 1, ents.length, rel[rel.length - 1]);
+      out.push([norm('data/' + rel.join('/')), await zipRead(z, e)]);
+    }
+    return out;
+  }
+  async function store(path, d) {
+    var rec = { d: d, n: d.length };
+    files.set(path, rec);
+    await idbPut(path, rec);
+  }
   async function addFiles(list) {
-    var arr = Array.prototype.slice.call(list), i;
+    var arr = Array.prototype.slice.call(list), i, zips = 0, bad = null;
     for (i = 0; i < arr.length; i++) {
-      var f = arr[i], rel = (f.webkitRelativePath || f.name).split('/');
+      var f = arr[i], rel = (f.webkitRelativePath || f.name).split('/'), n = i + 1;
+      try {
+        if (isZip(f, new Uint8Array(await f.slice(0, 4).arrayBuffer()))) {
+          zips++;
+          var got = await zipFiles(f, function (k, t, nm) { $('msg').textContent = 'Unpacking ' + f.name + ' ' + k + ' / ' + t + ': ' + nm; });
+          if (!got.length) throw new Error('no files in it');
+          for (var j = 0; j < got.length; j++) await store(got[j][0], got[j][1]);
+          continue;
+        }
+      } catch (e) { bad = f.name + ': ' + (e && e.message || e); continue; }
       if (rel.length > 1) rel.shift();               /* the chosen folder's own name */
       rel[rel.length - 1] = rel[rel.length - 1].toUpperCase();
       var path = norm('data/' + rel.join('/'));
-      $('msg').textContent = 'Copying ' + (i + 1) + ' / ' + arr.length + ': ' + f.name;
-      var d = new Uint8Array(await f.arrayBuffer()), rec = { d: d, n: d.length };
-      files.set(path, rec);
-      await idbPut(path, rec);
+      $('msg').textContent = 'Copying ' + n + ' / ' + arr.length + ': ' + f.name;
+      await store(path, new Uint8Array(await f.arrayBuffer()));
     }
     showStart();
-    if (!haveData()) { $('msg').style.color = '#e88'; $('msg').textContent = 'LIBINDEX.DIR is not among the files you chose.'; }
+    if (bad) { $('msg').style.color = '#e88'; $('msg').textContent = 'Cannot read ' + bad; }
+    else if (!haveData()) { $('msg').style.color = '#e88'; $('msg').textContent = zips ? 'LIBINDEX.DIR is not in the zip you chose.' : 'LIBINDEX.DIR is not among the files you chose.'; }
   }
-  $('dirpick').onchange = function (e) { addFiles(e.target.files); };
-  $('filepick').onchange = function (e) { addFiles(e.target.files); };
+  /* copy the list first: clearing the input (so that choosing the same file again fires change) empties its live FileList */
+  function picked(e) { var l = Array.prototype.slice.call(e.target.files); e.target.value = ''; addFiles(l); }
+  $('dirpick').onchange = picked;
+  $('filepick').onchange = picked;
   window.addEventListener('dragover', function (e) { e.preventDefault(); });
   window.addEventListener('drop', function (e) { if (!running && e.dataTransfer && e.dataTransfer.files.length) { e.preventDefault(); addFiles(e.dataTransfer.files); } });
   $('forget').onclick = async function () {
     if (!confirm('Delete the game files and all saves stored in this browser?')) return;
-    files.clear(); await idbClear(); showStart();
+    files.clear(); await idbClear(); await loadBanks(); showStart();
   };
 
   /* ---------------------------------------------------------------- start */
   var wasmMod = null;
+  /* the sound banks ship with the site (data/ next to index.html, copied from assets/ by build.sh); fetched once into the file store */
+  async function loadBanks() {
+    var names = ['PM2GM.PHD', 'PM2GM.PBD', 'PM2GM2.PHD', 'PM2GM2.PBD'], i;
+    for (i = 0; i < names.length; i++) {
+      if (files.has('data/' + names[i])) continue;
+      try {
+        $('msg').textContent = 'Loading sound bank ' + names[i] + '...';
+        var r = await fetch('data/' + names[i]);
+        if (r.ok) await store('data/' + names[i], new Uint8Array(await r.arrayBuffer()));
+      } catch (e) {}
+    }
+  }
   async function boot() {
     try {
       db = await idbOpen();
@@ -485,6 +593,7 @@
       if (!resp.ok) throw new Error('pm2.wasm: HTTP ' + resp.status);
       wasmMod = await WebAssembly.compile(await resp.arrayBuffer());
     } catch (e) { return fail('Cannot load the game', e); }
+    await loadBanks();
     showStart();
     if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(function () {});
   }

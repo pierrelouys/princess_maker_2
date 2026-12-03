@@ -1,6 +1,6 @@
 # Browser build
 
-`bash build.sh web` (also part of `bash build.sh all` / `bash build.sh release`; on Windows `build.bat web`) writes `pm2_web/`: `index.html`, `pm2.js`, `pm2.wasm`.
+`bash build.sh web` (also part of `bash build.sh all` / `bash build.sh release`; on Windows `build.bat web`) writes `pm2_web/`: `index.html`, `pm2.js`, `pm2.wasm`, `data/PM2GM*.PHD/.PBD` (the sound banks, copied from `assets/`), `favicon.png`, `apple-touch-icon.png` (the icons made from `assets/icon_original.png`).
 Put that folder on any static host (GitHub Pages works: no special headers, no service worker, no server code) or try it locally with
 `python3 -m http.server -d pm2_web`.
 
@@ -13,8 +13,9 @@ Emscripten, no SDL, no Node.
 - Same game code as the other targets; only the platform layer differs: `src/platform_web.c` (platform.h without SDL).
 - The game's loops block. `wasm-opt --asyncify` makes the program suspendable at one import, `js_yield()`, which `plat_frame()` calls every
   frame. `pm2.js` unwinds the stack there, lets the browser run (input, audio, drawing), and rewinds.
-- `fopen()` is WASI; `pm2.js` implements the few calls on an in-memory file store. On the first visit the page asks for the game files (a folder,
-  files, or drop them); they and the saves / `PM2PORT.CFG` are kept in IndexedDB (nothing is uploaded, no game file is part of the site). The log
+- `fopen()` is WASI; `pm2.js` implements the few calls on an in-memory file store. On the first visit the page fetches the sound banks from its own `data/` and asks for the DOS game files (a folder,
+  files, a `.zip` of the game folder, or drop them; a zip is unpacked in the browser with `DecompressionStream`, and the folder inside it that
+  holds `LIBINDEX.DIR` becomes `data/`); they and the saves / `PM2PORT.CFG` are kept in IndexedDB (nothing is uploaded, no game file is part of the site). The log
   file is not kept.
 - Keyboard as the desktop build (arrows, Z / Space / Enter = OK, X = cancel, `;` / Esc = skip, F1 = debug), mouse, touch (a touch is a left
   click; a pad with arrows, OK, X and Skip is shown on touch devices), gamepad (standard mapping).

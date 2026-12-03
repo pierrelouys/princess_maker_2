@@ -201,7 +201,8 @@ build_web() {
     mkdir -p "$O" || return 1
     # the game's loops block; wasm-opt --asyncify makes them suspendable at js_yield() (web/pm2.js resumes them)
     "$WASM_OPT" "$B/pm2.wasm" -all -O2 --asyncify --pass-arg=asyncify-imports@env.js_yield -O2 -o "$O/pm2.wasm" || return 1
-    cp -f "$ROOT/web/index.html" "$ROOT/web/pm2.js" "$O/" || return 1
+    cp -f "$ROOT/web/index.html" "$ROOT/web/pm2.js" "$ROOT/web/favicon.png" "$ROOT/web/apple-touch-icon.png" "$O/" || return 1
+    mkdir -p "$O/data" && cp -f "$ROOT"/assets/PM2GM.PHD "$ROOT"/assets/PM2GM.PBD "$ROOT"/assets/PM2GM2.PHD "$ROOT"/assets/PM2GM2.PBD "$O/data/" || return 1   # sound banks: the page fetches them, the user only supplies the DOS files
     echo "Web: $O (serve it from any static web server; the page asks for the game files once)"
 }
 
@@ -225,7 +226,7 @@ package_release() {
             psp)     cp -f "$ROOT/EBOOT.PBP" "$d/" || return 1 ;;
             windows) cp -f "$ROOT/pm2.exe" "$d/" || return 1
                      [ -f "$ROOT/SDL2.dll" ] && cp -f "$ROOT/SDL2.dll" "$d/" ;;
-            web)     cp -f "$ROOT/pm2_web/"* "$d/" || return 1 ;;
+            web)     cp -rf "$ROOT/pm2_web/"* "$d/" || return 1 ;;
         esac
         if [ "$t" != web ]; then
             mkdir -p "$d/data" && cp -f "$ROOT/tools/release/data.txt" "$d/data/DROP_DOS_DATA_HERE.txt" || return 1
