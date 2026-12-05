@@ -329,7 +329,17 @@
 
   var padLast = 0;
   var PAD = { 12: 0x10, 13: 0x40, 14: 0x80, 15: 0x20, 0: 0x4000, 1: 0x2000, 2: 0x8000, 3: 0x1000, 4: 0x100, 5: 0x200, 8: 0x1, 9: 0x8 };   /* PM2_BTN_* (platform.h) */
+  var textLast = 0;
+  /* the keyboard button exists only while the game asks for typed text (name entry) */
+  function pollText() {
+    var t = ex.web_text_mode ? ex.web_text_mode() : 0, b = $('kbtoggle');
+    if (t === textLast) return;
+    textLast = t;
+    b.style.display = t ? 'flex' : 'none';
+    if (!t) { var k = $('kb'); if (k && document.activeElement === k) k.blur(); }
+  }
   function pollPad() {
+    pollText();
     if (!navigator.getGamepads) return;
     var gps = navigator.getGamepads(), i, bits = 0, gp = null;
     for (i = 0; i < gps.length; i++) if (gps[i] && gps[i].connected) { gp = gps[i]; break; }
@@ -372,13 +382,16 @@
   function keyId(code) { return KEYS[code] || (code === 'Tab' && ex.web_fastfwd() ? 15 : 0); }
   var running = false;
   function key(id, down) { if (running) ex.web_key(id, down ? 1 : 0); }
+  var kb = $('kb');
   window.addEventListener('keydown', function (e) {
+    if (e.target === kb) return;                      /* the on-screen keyboard field has its own handlers (below) */
     if (!running || e.ctrlKey || e.metaKey) return;
     var id = keyId(e.code);
     if (id) { e.preventDefault(); if (!e.repeat) key(id, true); }
     if (e.key && e.key.length === 1 && !e.altKey) ex.web_text(e.key.charCodeAt(0));
   });
   window.addEventListener('keyup', function (e) {
+    if (e.target === kb) return;
     var id = keyId(e.code);
     if (id) { e.preventDefault(); key(id, false); }
   });
@@ -391,13 +404,64 @@
     var y = Math.max(0, Math.min(H - 1, Math.floor((e.clientY - r.top) * H / r.height)));
     ex.web_mouse(x, y, e.type === 'pointerup' || e.type === 'pointercancel' ? 0 : (e.buttons & 3));
   }
+  /* Touch / pen: the game highlights what the pointer is over and a click acts on the highlighted item. So a finger first MOVES the pointer
+     (the game shows the highlight), dragging moves it without clicking, and lifting a finger that did not drag is the click (sent a moment
+     later, so the game has seen the new position first). The mouse keeps its own buttons. */
+  function cpos(e) {
+    var r = canvas.getBoundingClientRect();
+    return { x: Math.max(0, Math.min(W - 1, Math.floor((e.clientX - r.left) * W / r.width))),
+             y: Math.max(0, Math.min(H - 1, Math.floor((e.clientY - r.top) * H / r.height))) };
+  }
+  var T = null;                                       /* the finger in progress: { id, cx, cy, drag } */
+  function touchPtr(e, t) {
+    if (!running) return;
+    var p = cpos(e);
+    if (t === 'pointerdown') {
+      if (T) return;
+      T = { id: e.pointerId, cx: e.clientX, cy: e.clientY, drag: false };
+      ex.web_mouse(p.x, p.y, 0);
+    } else if (T && e.pointerId === T.id) {
+      if (t === 'pointermove') {
+        if (!T.drag && Math.abs(e.clientX - T.cx) + Math.abs(e.clientY - T.cy) > 12) T.drag = true;
+        ex.web_mouse(p.x, p.y, 0);
+      } else {
+        var tap = (t === 'pointerup') && !T.drag;
+        T = null;
+        ex.web_mouse(p.x, p.y, 0);
+        if (tap) setTimeout(function () {
+          if (!running) return;
+          ex.web_mouse(p.x, p.y, 1);
+          setTimeout(function () { if (running) ex.web_mouse(p.x, p.y, 0); }, 90);
+        }, 40);
+      }
+    }
+  }
   ['pointerdown', 'pointermove', 'pointerup', 'pointercancel'].forEach(function (t) {
     canvas.addEventListener(t, function (e) {
       e.preventDefault();
       if (t === 'pointerdown') try { canvas.setPointerCapture(e.pointerId); } catch (x) {}
-      mouse(e);
+      if (e.pointerType === 'mouse') mouse(e); else touchPtr(e, t);
     });
   });
+  /* on-screen keyboard: a button in the bar focuses a hidden text field, which makes the phone's keyboard appear (name entry).
+     The field always holds a few blanks, so that a Backspace has something to delete; whatever changes is sent to the game. */
+  var SENT = '        ';
+  function kbReset() { kb.value = SENT; try { kb.setSelectionRange(SENT.length, SENT.length); } catch (x) {} }
+  function tapKey(id) { key(id, true); setTimeout(function () { key(id, false); }, 80); }
+  kb.addEventListener('input', function () {
+    if (!running) return;
+    var v = kb.value, i;
+    if (v.length < SENT.length) { for (i = v.length; i < SENT.length; i++) tapKey(14); }
+    else if (v !== SENT) {
+      var add = v.replace(/^ {0,8}/, '');
+      for (i = 0; i < add.length; i++) ex.web_text(add.charCodeAt(i));
+    }
+    kbReset();
+  });
+  kb.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); if (!e.repeat) tapKey(5); } });
+  $('kbtoggle').onclick = function () {
+    if (document.activeElement === kb) kb.blur(); else { kbReset(); kb.focus(); }
+  };
   canvas.addEventListener('contextmenu', function (e) { e.preventDefault(); });
 
   /* touch pad: the same key ids */
@@ -584,6 +648,10 @@
     await idbPut(path, rec);
     L('store: ' + path + ' ' + d.length + ' bytes (memory + IndexedDB) in ' + Math.round(performance.now() - t0) + ' ms');
   }
+  /* Android hands the browser a file picked through the picker's "Downloads" shortcut or "Recent" list as a link that Chrome and Firefox often
+     cannot open (NotFoundError in Chrome; a bare "cancel" in Firefox). The same file picked through "Internal storage" opens fine. */
+  var HINT = 'Android did not let the browser open that file. This happens when a file is picked through the picker\'s "Downloads" shortcut or "Recent" list. ' +
+             'Tap Choose zip again, open the picker\'s menu (the three lines at the top left), choose "Internal storage", open the Download folder and pick the zip there.';
   async function addFiles(list) {
     var arr = Array.prototype.slice.call(list), i, zips = 0, bad = null;
     L('addFiles: ' + arr.length + ' file(s) to process');
@@ -611,7 +679,7 @@
     }
     L('addFiles: loop finished');
     showStart();
-    if (bad) { $('msg').style.color = '#e88'; $('msg').textContent = 'Cannot read ' + bad; }
+    if (bad) { $('msg').style.color = '#e88'; $('msg').textContent = /NotFoundError|NotReadableError/.test(bad) ? HINT : 'Cannot read ' + bad; }
     else if (!haveData()) { $('msg').style.color = '#e88'; $('msg').textContent = zips ? 'LIBINDEX.DIR is not in the zip you chose.' : 'LIBINDEX.DIR is not among the files you chose.'; }
   }
   /* copy the list first: clearing the input (so that choosing the same file again fires change) empties its live FileList */
@@ -642,7 +710,7 @@
     ['click', 'cancel', 'input'].forEach(function (t) {
       el.addEventListener(t, function () {
         L('event "' + t + '" on #' + id + ', files.length=' + (el.files ? el.files.length : 'n/a'));
-        if (t !== 'click') { grab(t); setTimeout(function () { grab(t + '+300ms'); }, 300); setTimeout(function () { grab(t + '+1500ms'); }, 1500); }
+        if (t !== 'click') { grab(t); setTimeout(function () { grab(t + '+300ms'); }, 300); setTimeout(function () { grab(t + '+1500ms'); if (t === 'cancel' && !picking && !haveData() && !(el.files && el.files.length)) { $('msg').style.color = '#e88'; $('msg').textContent = 'No file was received. ' + HINT; } }, 1500); }
       });
     });
     el.onchange = picked;

@@ -63,6 +63,7 @@ static int g_textq_r, g_textq_w;
 static int g_mx = 320, g_my = 200, g_mmoved, g_mbtn;
 
 void plat_text_mode(int on) { g_text_mode = on; g_textq_r = g_textq_w = 0; }
+WASM_EXPORT("web_text_mode") int web_text_mode(void) { return g_text_mode; }   /* 1 while the game wants typed text (name entry): the page shows its keyboard button */
 int plat_text_char(void)
 {
     int c;

@@ -43,8 +43,9 @@
   </div>
   <canvas id="canvas" width="640" height="400"></canvas>
   <div id="pad"></div>
+  <input id="kb" type="password" autocomplete="new-password" autocapitalize="off" autocorrect="off" spellcheck="false" aria-hidden="true" tabindex="-1" style="position:fixed;left:0;bottom:0;width:1px;height:1px;opacity:0;border:0;padding:0;font-size:16px">
 </div>
-<div id="bar"><button id="fs" title="Full screen" aria-label="Full screen">&#x26F6;</button><button id="padtoggle" title="Touch pad" aria-label="Touch pad">&#x1F3AE;</button></div>
+<div id="bar"><button id="fs" title="Full screen" aria-label="Full screen">&#x26F6;</button><button id="kbtoggle" style="display:none" title="Keyboard" aria-label="Keyboard">&#x2328;</button><button id="padtoggle" title="Touch pad" aria-label="Touch pad">&#x1F3AE;</button></div>
 <script>
 (function () {
   var BUILD = '20261205-2120', KEY = 'pm2log', buf = '', t0 = Date.now(), el = document.getElementById('log');
