@@ -7,6 +7,18 @@
   var $ = function (id) { return document.getElementById(id); };
   var td = new TextDecoder(), te = new TextEncoder();
 
+  /* ---------------------------------------------------------------- diagnostic log (shown on the setup page, kept across page reloads) */
+  /* diagnostic log: owned by the inline script in index.html (window.__plog), so it also works if this file fails half way */
+  function L(m) { if (window.__plog) window.__plog(m); else { try { console.log(m); } catch (e) {} } }
+  function Lerr(e) { return e ? (e.name ? e.name + ': ' : '') + (e.message || e) : String(e); }
+  window.__pm2build = '20261205-2120';
+  L('pm2.js started');
+  L('UA: ' + navigator.userAgent);
+  L('href: ' + location.href + ' secureContext=' + window.isSecureContext);
+  L('features: indexedDB=' + (typeof indexedDB) + ' DecompressionStream=' + (typeof DecompressionStream) + ' Blob.arrayBuffer=' + (typeof Blob.prototype.arrayBuffer) + ' WebAssembly=' + (typeof WebAssembly) + ' storage.persist=' + !!(navigator.storage && navigator.storage.persist));
+  try { navigator.storage.estimate().then(function (q) { L('storage estimate: usage=' + q.usage + ' quota=' + q.quota); }, function (e) { L('storage estimate failed: ' + Lerr(e)); }); } catch (e) { L('storage estimate unavailable'); }
+  try { navigator.storage.persisted().then(function (p) { L('storage persisted=' + p); }, function () {}); } catch (e) {}
+
   /* ---------------------------------------------------------------- file store */
   var files = new Map();                 /* path -> { d: Uint8Array (capacity), n: length } ; the game's working folder is the root */
   var db = null, STORE = 'files';
@@ -17,9 +29,10 @@
       try {
         var r = indexedDB.open('pm2', 1);
         r.onupgradeneeded = function () { r.result.createObjectStore(STORE); };
-        r.onsuccess = function () { res(r.result); };
-        r.onerror = function () { res(null); };
-      } catch (e) { res(null); }
+        r.onsuccess = function () { L('idb: opened database pm2'); res(r.result); };
+        r.onerror = function () { L('idb: OPEN FAILED: ' + Lerr(r.error) + ' (files will NOT be kept across reloads)'); res(null); };
+        r.onblocked = function () { L('idb: open BLOCKED'); };
+      } catch (e) { L('idb: open threw: ' + Lerr(e)); res(null); }
     });
   }
   function idbLoadAll() {
@@ -28,23 +41,26 @@
       var tx = db.transaction(STORE, 'readonly'), cur = tx.objectStore(STORE).openCursor();
       cur.onsuccess = function () {
         var c = cur.result;
-        if (!c) return res();
+        if (!c) { L('idb: loaded stored files, store now holds ' + files.size + ' file(s)'); return res(); }
         var v = c.value;
         if (v instanceof ArrayBuffer) v = new Uint8Array(v);
         files.set(c.key, { d: v, n: v.length });
         c.continue();
       };
-      cur.onerror = function () { res(); };
+      cur.onerror = function () { L('idb: load cursor error: ' + Lerr(cur.error)); res(); };
     });
   }
   function idbPut(path, f) {
-    if (!db || NOPERSIST.test(path)) return Promise.resolve();
+    if (!db) { L('idb: put skipped (no database): ' + path); return Promise.resolve(); }
+    if (NOPERSIST.test(path)) return Promise.resolve();
     return new Promise(function (res) {
       try {
         var tx = db.transaction(STORE, 'readwrite');
         tx.objectStore(STORE).put(f.d.slice(0, f.n), path);
-        tx.oncomplete = tx.onerror = tx.onabort = function () { res(); };
-      } catch (e) { res(); }
+        tx.oncomplete = function () { res(); };
+        tx.onerror = function () { L('idb: put ERROR ' + path + ': ' + Lerr(tx.error)); res(); };
+        tx.onabort = function () { L('idb: put ABORTED ' + path + ': ' + Lerr(tx.error) + ' (kept in memory only)'); res(); };
+      } catch (e) { L('idb: put threw ' + path + ': ' + Lerr(e)); res(); }
     });
   }
   function idbDel(path) {
@@ -366,7 +382,7 @@
     var id = keyId(e.code);
     if (id) { e.preventDefault(); key(id, false); }
   });
-  window.addEventListener('blur', function () { if (running) Object.keys(KEYS).forEach(function (c) { ex.web_key(KEYS[c], 0); }); ex.web_key(15, 0); });
+  window.addEventListener('blur', function () { if (!running) return; Object.keys(KEYS).forEach(function (c) { ex.web_key(KEYS[c], 0); }); ex.web_key(15, 0); });
 
   function mouse(e) {
     if (!running) return;
@@ -445,6 +461,8 @@
   function haveData() { return files.has('data/LIBINDEX.DIR'); }
   function showStart() {
     var has = haveData();
+    var ks = Array.from(files.keys());
+    L('showStart: haveData=' + has + ' (looking for key "data/LIBINDEX.DIR"), ' + ks.length + ' file(s) in store' + (ks.length ? '; first keys: ' + ks.slice(0, 8).join(', ') : ''));
     $('start').style.display = has ? '' : 'none';
     $('forget').style.display = has ? '' : 'none';
     $('intro').style.display = has ? 'none' : '';
@@ -517,53 +535,121 @@
     return top || '';
   }
   /* every file of the zip, as [path under data/, bytes], in the order of the archive */
+  /* the whole file's bytes. The read is started as soon as the file is picked (see picked()), before the input is cleared: on Android the
+     picked file can stop being readable (NotFoundError) once the input lets go of it. Falls back to FileReader if arrayBuffer() fails. */
+  function readBuf(f) {
+    var p = f.__p || (f.__p = f.arrayBuffer());
+    return p.catch(function (e) {
+      L('read: arrayBuffer() failed for ' + f.name + ': ' + Lerr(e) + ' - trying FileReader');
+      return new Promise(function (res, rej) {
+        var r = new FileReader();
+        r.onload = function () { res(r.result); };
+        r.onerror = function () { rej(r.error || new Error('FileReader failed')); };
+        r.readAsArrayBuffer(f);
+      });
+    });
+  }
   async function zipFiles(f, onProgress) {
-    var z = new Uint8Array(await f.arrayBuffer()), ents = zipEntries(z).filter(function (e) {
+    var t0 = performance.now();
+    L('zip: reading ' + f.name + ' into memory (' + f.size + ' bytes)...');
+    var z;
+    try { z = new Uint8Array(await readBuf(f)); } catch (x) { L('zip: arrayBuffer() FAILED: ' + Lerr(x)); throw x; }
+    L('zip: read ' + z.length + ' bytes in ' + Math.round(performance.now() - t0) + ' ms; first 4 bytes: ' + Array.prototype.slice.call(z.subarray(0, 4)).map(function (b) { return b.toString(16); }).join(' '));
+    var all;
+    try { all = zipEntries(z); } catch (x) { L('zip: central directory FAILED: ' + Lerr(x)); throw x; }
+    L('zip: central directory lists ' + all.length + ' entr' + (all.length === 1 ? 'y' : 'ies'));
+    var ents = all.filter(function (e) {
       return e.name.slice(-1) !== '/' && !/(^|\/)(__MACOSX\/|\._|\.DS_Store$)/.test(e.name);
     });
+    L('zip: ' + ents.length + ' file entr' + (ents.length === 1 ? 'y' : 'ies') + ' after dropping folders/junk; first: ' + ents.slice(0, 5).map(function (e) { return e.name; }).join(' | '));
     var root = zipRoot(ents.map(function (e) { return e.name; })), pre = root ? root + '/' : '', out = [], i, e;
+    L('zip: game root inside zip = "' + root + '" (LIBINDEX.DIR ' + (ents.some(function (e) { return /(^|\/)LIBINDEX\.DIR$/i.test(e.name); }) ? 'IS' : 'is NOT') + ' in the zip)');
     for (i = 0; i < ents.length; i++) {
       e = ents[i];
-      if (pre && e.name.indexOf(pre) !== 0) continue;       /* outside the game's folder */
+      if (pre && e.name.indexOf(pre) !== 0) { L('zip: skip (outside root) ' + e.name); continue; }
       var rel = e.name.slice(pre.length).split('/');
       rel[rel.length - 1] = rel[rel.length - 1].toUpperCase();
       onProgress(i + 1, ents.length, rel[rel.length - 1]);
-      out.push([norm('data/' + rel.join('/')), await zipRead(z, e)]);
+      var t1 = performance.now(), d;
+      try { d = await zipRead(z, e); } catch (x) { L('zip: ENTRY FAILED ' + e.name + ' (method ' + e.method + ', csize ' + e.csize + ', usize ' + e.usize + '): ' + Lerr(x)); throw x; }
+      L('zip: ' + (i + 1) + '/' + ents.length + ' ' + e.name + ' method=' + e.method + ' ' + e.csize + '->' + d.length + ' bytes, ' + Math.round(performance.now() - t1) + ' ms => data/' + rel.join('/'));
+      out.push([norm('data/' + rel.join('/')), d]);
     }
+    L('zip: unpacked ' + out.length + ' file(s) in ' + Math.round(performance.now() - t0) + ' ms');
     return out;
   }
   async function store(path, d) {
-    var rec = { d: d, n: d.length };
+    var rec = { d: d, n: d.length }, t0 = performance.now();
     files.set(path, rec);
     await idbPut(path, rec);
+    L('store: ' + path + ' ' + d.length + ' bytes (memory + IndexedDB) in ' + Math.round(performance.now() - t0) + ' ms');
   }
   async function addFiles(list) {
     var arr = Array.prototype.slice.call(list), i, zips = 0, bad = null;
+    L('addFiles: ' + arr.length + ' file(s) to process');
     for (i = 0; i < arr.length; i++) {
       var f = arr[i], rel = (f.webkitRelativePath || f.name).split('/'), n = i + 1;
+      L('addFiles: #' + n + ' name="' + f.name + '" size=' + f.size + ' type="' + f.type + '" relpath="' + (f.webkitRelativePath || '') + '"');
       try {
-        if (isZip(f, new Uint8Array(await f.slice(0, 4).arrayBuffer()))) {
+        var head = new Uint8Array((await readBuf(f)).slice(0, 4));
+        var zip = isZip(f, head);
+        L('addFiles: #' + n + ' head bytes=' + Array.prototype.slice.call(head).join(',') + ' => isZip=' + zip);
+        if (zip) {
           zips++;
           var got = await zipFiles(f, function (k, t, nm) { $('msg').textContent = 'Unpacking ' + f.name + ' ' + k + ' / ' + t + ': ' + nm; });
           if (!got.length) throw new Error('no files in it');
           for (var j = 0; j < got.length; j++) await store(got[j][0], got[j][1]);
+          L('addFiles: zip done, ' + got.length + ' file(s) stored');
           continue;
         }
-      } catch (e) { bad = f.name + ': ' + (e && e.message || e); continue; }
+      } catch (e) { bad = f.name + ': ' + Lerr(e); L('addFiles: #' + n + ' FAILED: ' + bad); continue; }
       if (rel.length > 1) rel.shift();               /* the chosen folder's own name */
       rel[rel.length - 1] = rel[rel.length - 1].toUpperCase();
       var path = norm('data/' + rel.join('/'));
       $('msg').textContent = 'Copying ' + n + ' / ' + arr.length + ': ' + f.name;
-      await store(path, new Uint8Array(await f.arrayBuffer()));
+      try { await store(path, new Uint8Array(await readBuf(f))); } catch (e) { bad = f.name + ': ' + Lerr(e); L('addFiles: #' + n + ' copy FAILED: ' + bad); }
     }
+    L('addFiles: loop finished');
     showStart();
     if (bad) { $('msg').style.color = '#e88'; $('msg').textContent = 'Cannot read ' + bad; }
     else if (!haveData()) { $('msg').style.color = '#e88'; $('msg').textContent = zips ? 'LIBINDEX.DIR is not in the zip you chose.' : 'LIBINDEX.DIR is not among the files you chose.'; }
   }
   /* copy the list first: clearing the input (so that choosing the same file again fires change) empties its live FileList */
-  function picked(e) { var l = Array.prototype.slice.call(e.target.files); e.target.value = ''; addFiles(l); }
-  $('dirpick').onchange = picked;
-  $('filepick').onchange = picked;
+  var picking = false;
+  function picked(e) {
+    var n = e.target.files ? e.target.files.length : 0;
+    L('picker: "' + e.type + '" on #' + e.target.id + ', files.length=' + n);
+    if (!n) { L('picker: no files in the list, nothing to do'); return; }
+    if (picking) { L('picker: already busy, ignoring'); return; }
+    picking = true;
+    var inp = e.target, l = Array.prototype.slice.call(inp.files);
+    l.forEach(function (f) { try { f.__p = f.arrayBuffer(); f.__p.catch(function () {}); } catch (x) { L('read: cannot start reading ' + f.name + ': ' + Lerr(x)); } });
+    L('picker: taking ' + l.map(function (f) { return f.name + ' (' + f.size + ' bytes)'; }).join(', '));
+    $('msg').style.color = '#9c9'; $('msg').textContent = 'Received ' + l.length + ' file(s)...';
+    addFiles(l).catch(function (x) { L('addFiles: THREW ' + Lerr(x) + (x && x.stack ? '\n' + x.stack : '')); $('msg').style.color = '#e88'; $('msg').textContent = 'Cannot read the files: ' + Lerr(x); })
+      .then(function () { picking = false; try { inp.value = ''; } catch (x) {} });
+  }
+  /* Firefox on Android has been seen to report "cancel" (or nothing) although a file was chosen: look at the inputs' file lists
+     on every picker event and for a while after the page regains focus, and take the file wherever it shows up */
+  function grab(why) {
+    ['dirpick', 'zippick'].forEach(function (id) {
+      var el = $(id);
+      if (el.files && el.files.length && !picking) { L('grab (' + why + '): #' + id + ' holds ' + el.files.length + ' file(s)'); picked({ type: why, target: el }); }
+    });
+  }
+  ['dirpick', 'zippick'].forEach(function (id) {
+    var el = $(id);
+    ['click', 'cancel', 'input'].forEach(function (t) {
+      el.addEventListener(t, function () {
+        L('event "' + t + '" on #' + id + ', files.length=' + (el.files ? el.files.length : 'n/a'));
+        if (t !== 'click') { grab(t); setTimeout(function () { grab(t + '+300ms'); }, 300); setTimeout(function () { grab(t + '+1500ms'); }, 1500); }
+      });
+    });
+    el.onchange = picked;
+  });
+  window.addEventListener('focus', function () {
+    var n = 0, iv = setInterval(function () { grab('poll'); if (++n > 20) clearInterval(iv); }, 500);
+  });
   window.addEventListener('dragover', function (e) { e.preventDefault(); });
   window.addEventListener('drop', function (e) { if (!running && e.dataTransfer && e.dataTransfer.files.length) { e.preventDefault(); addFiles(e.dataTransfer.files); } });
   $('forget').onclick = async function () {
@@ -577,28 +663,37 @@
   async function loadBanks() {
     var names = ['PM2GM.PHD', 'PM2GM.PBD', 'PM2GM2.PHD', 'PM2GM2.PBD'], i;
     for (i = 0; i < names.length; i++) {
-      if (files.has('data/' + names[i])) continue;
+      if (files.has('data/' + names[i])) { L('banks: ' + names[i] + ' already in store'); continue; }
       try {
         $('msg').textContent = 'Loading sound bank ' + names[i] + '...';
         var r = await fetch('data/' + names[i]);
+        L('banks: fetch data/' + names[i] + ' => HTTP ' + r.status);
         if (r.ok) await store('data/' + names[i], new Uint8Array(await r.arrayBuffer()));
-      } catch (e) {}
+      } catch (e) { L('banks: ' + names[i] + ' FAILED: ' + Lerr(e)); }
     }
   }
   async function boot() {
+    L('boot: start');
     try {
       db = await idbOpen();
       await idbLoadAll();
-      var resp = await fetch('pm2.wasm');
+      L('boot: fetching pm2.wasm');
+      var resp = await fetch('pm2.wasm', { cache: 'no-cache' });
       if (!resp.ok) throw new Error('pm2.wasm: HTTP ' + resp.status);
-      wasmMod = await WebAssembly.compile(await resp.arrayBuffer());
-    } catch (e) { return fail('Cannot load the game', e); }
+      var buf = await resp.arrayBuffer();
+      L('boot: pm2.wasm downloaded, ' + buf.byteLength + ' bytes; compiling');
+      wasmMod = await WebAssembly.compile(buf);
+      L('boot: pm2.wasm compiled');
+    } catch (e) { L('boot: FAILED: ' + Lerr(e)); return fail('Cannot load the game', e); }
     await loadBanks();
+    L('boot: sound banks done');
     showStart();
-    if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(function () {});
+    L('boot: finished, waiting for the user');
   }
   $('start').onclick = async function () {
+    L('start: clicked');
     if (running) return;
+    if (navigator.storage && navigator.storage.persist) navigator.storage.persist().then(function (p) { L('storage.persist() => ' + p); }, function (e) { L('storage.persist() failed: ' + Lerr(e)); });
     var imports = { env: env, wasi_snapshot_preview1: {} }, i, name;
     WebAssembly.Module.imports(wasmMod).forEach(function (im) {
       if (im.module === 'wasi_snapshot_preview1' && !wasi[im.name]) wasi[im.name] = function () { return E.NOSYS; };

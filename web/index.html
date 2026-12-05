@@ -11,7 +11,8 @@
   body{display:flex;flex-direction:column;align-items:center;justify-content:center}
   #stage{position:relative;width:100%;flex:1;display:flex;align-items:center;justify-content:center;min-height:0}
   canvas{display:none;flex:none;aspect-ratio:640/400;background:#000;touch-action:none}
-  #setup{max-width:34em;padding:16px;text-align:center}
+  #setup{max-width:34em;max-height:100%;overflow:auto;padding:16px;text-align:center}
+  #log{height:14em;overflow:auto;text-align:left;font:11px/1.35 monospace;white-space:pre-wrap;word-break:break-all;background:#000;color:#ccc;border:1px solid #555;margin:.5em 0;padding:.4em;user-select:text;-webkit-user-select:text}
   #setup button,#setup label.btn,#bar button{font:inherit;padding:.7em 1.2em;margin:.3em;border:1px solid #888;border-radius:6px;background:#222;color:#eee;cursor:pointer}
   #setup input{display:none}
   #msg{min-height:1.4em;margin:.6em 0;color:#9c9}
@@ -33,15 +34,48 @@
        (<code>LIBINDEX.DIR</code>, the <code>*.LBX</code> files, ...), or a <code>.zip</code> of that folder. The sound banks are included with this page. Everything stays on this device, in the browser's storage; nothing is uploaded.
        You can also drop the files or the zip on this page.</p>
     <label class="btn">Choose folder<input id="dirpick" type="file" webkitdirectory multiple></label>
-    <label class="btn">Choose files or zip<input id="filepick" type="file" multiple></label>
+    <label class="btn">Choose zip<input id="zippick" type="file" accept=".zip,application/zip,application/x-zip-compressed,application/x-zip,multipart/x-zip,application/octet-stream,application/download,application/force-download"></label>
     <div id="msg">Loading...</div>
     <button id="start" style="display:none">Start game</button>
     <button id="forget" style="display:none">Delete stored files and saves</button>
+    <div><button id="logcopy" type="button">Copy log</button><button id="logclear" type="button">Clear log</button></div>
+    <pre id="log"></pre>
   </div>
   <canvas id="canvas" width="640" height="400"></canvas>
   <div id="pad"></div>
 </div>
 <div id="bar"><button id="fs" title="Full screen" aria-label="Full screen">&#x26F6;</button><button id="padtoggle" title="Touch pad" aria-label="Touch pad">&#x1F3AE;</button></div>
-<script src="pm2.js"></script>
+<script>
+(function () {
+  var BUILD = '20261205-2120', KEY = 'pm2log', buf = '', t0 = Date.now(), el = document.getElementById('log');
+  try { buf = localStorage.getItem(KEY) || ''; if (buf) buf += '--- page (re)loaded; lines above are from the previous page load ---\n'; } catch (e) {}
+  function put() { if (el) { el.textContent = buf; el.scrollTop = el.scrollHeight; } try { localStorage.setItem(KEY, buf); } catch (e) {} }
+  var L = window.__plog = function (m) {
+    buf += '[' + ((Date.now() - t0) / 1000).toFixed(2) + 's] ' + m + '\n';
+    if (buf.length > 30000) buf = buf.slice(-24000);
+    try { console.log(m); } catch (e) {}
+    put();
+  };
+  put();
+  L('index.html inline script running, build ' + BUILD + (el ? '' : ' (WARNING: no #log element)'));
+  window.addEventListener('error', function (e) { L('WINDOW ERROR: ' + e.message + ' @' + e.filename + ':' + e.lineno + ':' + e.colno); });
+  window.addEventListener('unhandledrejection', function (e) { L('UNHANDLED REJECTION: ' + (e.reason && (e.reason.stack || e.reason.message) || e.reason)); });
+  document.addEventListener('visibilitychange', function () { L('visibility: ' + document.visibilityState); });
+  window.addEventListener('pagehide', function (e) { L('pagehide (persisted=' + e.persisted + ')'); });
+  window.addEventListener('focus', function () { L('window focus'); });
+  window.addEventListener('blur', function () { L('window blur'); });
+  document.getElementById('logcopy').onclick = function () {
+    try { navigator.clipboard.writeText(buf).then(function () { L('log copied to clipboard'); }, function (e) { L('clipboard failed: ' + e + ' - select the log text and copy by hand'); }); }
+    catch (e) { L('clipboard unavailable: ' + e + ' - select the log text and copy by hand'); }
+  };
+  document.getElementById('logclear').onclick = function () { buf = ''; try { localStorage.removeItem(KEY); } catch (e) {} put(); L('log cleared'); };
+  var sc = document.createElement('script');
+  sc.src = 'pm2.js?v=' + Date.now();
+  sc.onload = function () { L('pm2.js loaded and executed, build ' + window.__pm2build + (window.__pm2build === BUILD ? ' (matches index.html)' : ' (DOES NOT MATCH index.html - stale or missing file)')); };
+  sc.onerror = function () { L('pm2.js FAILED TO LOAD from ' + sc.src); };
+  L('loading ' + sc.src);
+  document.body.appendChild(sc);
+})();
+</script>
 </body>
 </html>
