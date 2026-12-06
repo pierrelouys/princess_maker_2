@@ -12,6 +12,8 @@
 #include "log.h"
 
 const char *game_strvar(int word_addr);      /* game.c: text kept by STRCOPY in a script text buffer, or NULL */
+void game_strbuf_forget(int word_addr, int words);   /* game.c: these cells are no longer text buffers */
+void game_strbuf_reset(void);                         /* game.c: a new script starts: no cell is a text buffer */
 
 /* ------------------------------------------------------------------ strings */
 
@@ -466,6 +468,7 @@ int bb_load(const char *names)
     }
 
     g_nuser = 0; g_uused = 0; g_sp = 0;
+    game_strbuf_reset();                /* the cells are laid out again: marks of the old script would hit the new script's tables */
     g_line = 0; g_col = 0;
     g_have_pending = 0;
     return 0;
@@ -728,6 +731,7 @@ static int define_stmt(Cur *c, int L)
         addr = BUILTIN_MAX + g_uused;
         g_uused += size;
         memset(&g_var[addr], 0, sizeof(s16) * (size_t)size);
+        game_strbuf_forget(addr, size);
         snprintf(g_user[g_nuser].name, sizeof(g_user[g_nuser].name), "%s", name);
         g_user[g_nuser].addr = addr;
         g_user[g_nuser].size = size;
@@ -855,6 +859,7 @@ chain:
         }
     }
     g_var[dst] = (s16)acc;
+    game_strbuf_forget(dst, 1);
     g_strtag[dst] = 0;                  /* a number now, not the literal handle of an earlier X = "text" */
     return 0;
 }
@@ -918,6 +923,7 @@ static void step_line(void)
 
     c.s = g_lines[L].s; c.n = g_lines[L].n; c.p = g_col;
     g_line = L + 1; g_col = 0;
+
 
     for (;;) {
         int ch;
@@ -1027,11 +1033,9 @@ static void step_line(void)
             if (call_args(&c)) { fail(L, "bad call arguments"); return; }
             {
                 static int ncall;
-                if (ncall < 700) {
-                    ncall++;
-                    plog("call #%d line %d %s%s ax=%d bx=%d cx=%d dx=%d si=%d di=%d", ncall, L + 1, sy,
-                         s->fn ? "" : " (UNIMPLEMENTED)", R_AX, R_BX, R_CX, R_DX, R_SI, R_DI);
-                }
+                ncall++;
+                plog("call #%d line %d %s%s ax=%d bx=%d cx=%d dx=%d si=%d di=%d", ncall, L + 1, sy,
+                     s->fn ? "" : " (UNIMPLEMENTED)", R_AX, R_BX, R_CX, R_DX, R_SI, R_DI);
                 log_stage(sy);
             }
             if (s->fn) s->fn();

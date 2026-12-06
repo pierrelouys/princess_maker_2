@@ -151,6 +151,16 @@ static int strbuf_known(int addr)
     return 0;
 }
 
+void game_strbuf_reset(void) { g_nstrbuf = 0; }
+
+void game_strbuf_forget(int addr, int words)
+{
+    int i, w = 0;
+    for (i = 0; i < g_nstrbuf; i++)
+        if (g_strbuf[i] < addr || g_strbuf[i] >= addr + words) g_strbuf[w++] = g_strbuf[i];
+    g_nstrbuf = w;
+}
+
 const char *game_strvar(int addr)
 {
     const char *nb = savedata_strvar(addr);       /* NAME_FIRST / NAME_FAMILY: own buffers (savedata.c) */

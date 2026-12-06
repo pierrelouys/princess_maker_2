@@ -75,6 +75,10 @@ static void put_plane(const Pat *p, int x, int y, int masked, const int *clip)
 
 static Bank *bank(int n) { return prims_bank(n); }
 
+/* temporary diagnostics: from the first call 11 (crowd load) on, log the first 260 WWANIME actions (pm2_log.txt) */
+static int g_dbg_on, g_dbg_n;
+#define DBG(...) do { if (g_dbg_on && 1) { g_dbg_n++; plog(__VA_ARGS__); } } while (0)
+
 static void load_into(int bn, const char *name, int clear)
 {
     Bank *b = bank(bn);
@@ -135,6 +139,8 @@ static void ptn_put(int bn, int x, int y, int n, int ofs)
     const Pat *p = b ? bank_rec_pat(b, n) : NULL;
     x += g_bx1; y += g_by1;
     prims_select_bank(bn);
+    DBG("anime put bank=%d rec=%d x=%d y=%d ofs=%d pat=%s w=%d h=%d mask=%d plane=%d", bn, n, x, y, ofs,
+        p ? "ok" : "NULL", p ? p->wb : 0, p ? p->h : 0, p && p->mask ? 1 : 0, plane());
     if (!p) return;
     if (ofs) put_plane(p, (p->xb + x) * 8, p->y + y, 1, NULL);
     else     put_plane(p, x * 8, y, 1, NULL);
@@ -150,6 +156,8 @@ static void p_WWANIME(void)
     loadscr_release();
     prims_flush_text();
     g_type = t;
+    if (fn == 11) { g_dbg_on = 1; g_dbg_n = 0; }
+    if (fn != 13 && fn != 17) DBG("anime fn=%d type=%d cx=%d dx=%d si=%d di=%d by1=%d mov=%d,%d,%d,%d", fn, t, cx, dx, si, di, g_by1, g_movx, g_movy, g_movsx, g_movsy);
     if (fn == 3 || fn == 6 || fn == 11 || fn == 12) name = bb_str((u16)R_SI);
 
     switch (fn) {

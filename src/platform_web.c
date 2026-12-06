@@ -51,7 +51,29 @@ static u64 now_us(void)
 }
 
 u32 plat_time_us(void) { return (u32)now_us(); }
-u32 plat_ticks60(void) { return (u32)((fastfwd_us(now_us() - g_start_us) * 60u) / 1000000u); }   /* fastfwd */
+/* The game clock must not depend on the browser's clock resolution: desktop Firefox (tracking protection / fingerprinting resistance)
+ * rounds performance.now() to 16..100 ms, so the 60 Hz tick stood still for several frames and then jumped, which broke the timed
+ * animation steps. The clock below follows the real one but moves one frame at a time when the real clock did not move during a frame;
+ * the time made up this way is taken off the next real step, so the total stays the real elapsed time and it never runs backwards. */
+static u64 g_sm_real, g_sm_out, g_sm_fab;
+static u64 smooth_us(void)
+{
+    u64 r = now_us();
+    if (r > g_sm_real) {
+        u64 d = r - g_sm_real;
+        g_sm_real = r;
+        g_sm_out += d > g_sm_fab ? d - g_sm_fab : 0;
+        g_sm_fab = 0;
+    }
+    return g_sm_out;
+}
+static void smooth_frame(void)            /* once per frame, after the frame wait */
+{
+    u64 before = g_sm_out;
+    smooth_us();
+    if (g_sm_out == before) { g_sm_out += FRAME_US; g_sm_fab += FRAME_US; }
+}
+u32 plat_ticks60(void) { return (u32)((fastfwd_us(smooth_us()) * 60u) / 1000000u); }   /* fastfwd */
 void plat_sleep_us(u32 us) { js_yield((int)((us + 999u) / 1000u)); }
 
 /* ------------------------------------------------------------------ input */
@@ -188,6 +210,7 @@ static void present(void)
 void plat_init(void)
 {
     g_start_us = now_us();
+    g_sm_real = g_start_us; g_sm_out = g_sm_fab = 0;
     g_kb = g_gp = g_edge = g_ms = 0;
     g_last_frame_us = 0;
     plat_set_filter(g_set.filter, g_set.soften);
@@ -204,6 +227,7 @@ void plat_frame(void)
     if (!g_ff && g_last_frame_us && t - g_last_frame_us < FRAME_US) js_yield((int)((FRAME_US - (t - g_last_frame_us)) / 1000u));
     else js_yield(0);                           /* always give the browser the thread once a frame: input events, audio, canvas */
     g_last_frame_us = now_us();
+    smooth_frame();
 }
 
 void plat_flush(void)
