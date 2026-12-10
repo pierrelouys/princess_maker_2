@@ -10,6 +10,8 @@ Format: `- [ ] **Title** (area; targets) - what is wrong / what to do. Reference
 
 ## Open
 
+- [ ] **Stuck walking in front of a sign** (RPG map, forest; all targets) - 2026-12-10: fix written, not tested (`src/musya.c`: marsh chip row, event cell pacing, `MAP_STRAT`; see WORKFLOW log). The lock was not reproduced; if it recurs, note which sign (its text), the keys held and whether the screen still animates. Reference: DOS `MUSYAE.COM` 0x1F7F, `KOSO7/VIEWMAP.ASM` `MAP_MOVE`.
+
 - [ ] **Tab fast-forward is a build option** (debug aid; SDL and web) - 2026-12-01: compiled in only with `-DPM2_FASTFWD=ON`. `bash build.sh all` turns it on, `bash build.sh release` and the single-target builds leave it off (no Tab handling in C, Tab not mapped in `web/pm2.js`). Header `src/fastfwd.h`. Written, not tested. The PSP has none.
 
 - [ ] **Harvest Festival tournament screen** (SSBATL / SSEV022 / SSEV023; all targets) - 2026-11-29: names (`SI = STR_WORK` text buffer handle fix in `bb.c`, 2026-11-29 third pass), arena y 54 from the EXE anime table (`anime.c`), doubled arena (`put_bg`) and window 12 text origin (EXE style table) written, not tested. Open: the DOS screen is 480 lines (frame bars at y -40 / 400), so the bottom of the SSTEXT frame (rows 400..412) and anything below row 400 is cut in the 400 line port; the 'which event' SLCT menu back colour (port 0/4 checker looks lighter than DOS); compare the arena again with a screenshot of the same opponent.

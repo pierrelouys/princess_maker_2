@@ -77,3 +77,13 @@ endif()
 if(MINGW)
   target_link_options(pm2 PRIVATE -static-libgcc)
 endif()
+# Windows: link as a GUI program. Without this pm2.exe is a console program, and Windows opens an empty console window next to
+# the game window (the game prints nothing there; the log goes to pm2_log.txt). -DPM2_CONSOLE=ON brings the console back (stderr).
+option(PM2_CONSOLE "Windows: keep the console window (shows stderr)" OFF)
+if(WIN32 AND NOT PM2_CONSOLE)
+  if(MSVC)
+    target_link_options(pm2 PRIVATE /SUBSYSTEM:WINDOWS /ENTRY:mainCRTStartup)
+  else()
+    target_link_options(pm2 PRIVATE -mwindows)
+  endif()
+endif()

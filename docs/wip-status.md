@@ -667,3 +667,9 @@ at once. Wire it when walking works. Also still missing for `RPGRUN`: `WWFRAME` 
 - **Not wired:** selection window `slc_draw` in `prims.c` (BASE_SLCT_FLM, set 0): not confirmed that WIDSLCT puts them there; one line `wingrp_kazari(0, x/8, y, w/8, h, 15)` after `wingrp_frame_gold` if it does.
 - **Unverified:** that FXKAZA raw record numbers 0..15 are the four sets in that order (pattern number = P_NUM_FXKAZA + n, bank order assumed); itemwin puts them on the small cancel / page boxes too; dsksel on the side menu too.
 - Playtest: item / weapon shop window, save / load window: four corner pieces should sit on the frame corners; if they look scrambled the record order is wrong (log shows nothing then).
+
+## Adventure walking: stuck in front of a sign (2026-12-10)
+
+Written, not compiled or run: marsh chip row, step pacing on event cells and `MAP_STRAT` state in `src/musya.c` (details in the
+`docs/WORKFLOW.md` log). To test: all four forest signs, from below and from both sides, with arrows and diagonals; walk the marsh
+around the "Danger: Deep Pit!" sign (the girl sinks one chip there).

@@ -455,10 +455,12 @@ static int check_effect(unsigned w)
 }
 
 /* GRAND_LEVEL_AJAST: the girl standing in a marsh / snow field is drawn one chip lower (grand level -1); walking sideways into
- * or out of it moves her girl_y by one with it. Called from VIEW_DRAW except on North 2. */
+ * or out of it moves her girl_y by one with it. Called from VIEW_DRAW except on North 2.
+ * GIRL_LOC_OFST (DOS MUSYAE.COM 0x1F7F) takes row girl_y + 1 + grand_level and then adds 0xE0 bytes = two more view rows, so the
+ * chips tested are the ones under her feet (grand level 0: the row below the girl). */
 static void grand_level_adjust(void)
 {
-    int idx = (M.girl_y + GIRL_HIGHT - 2 + W.grand_level) * VIEW_W + M.girl_x;
+    int idx = (M.girl_y + GIRL_HIGHT + W.grand_level) * VIEW_W + M.girl_x;
     int both;
     if (M.type == 5 || idx < 0 || idx + 1 >= VIEW_W * VIEW_H) return;
     both = check_effect(g_view[idx][0]) && check_effect(g_view[idx + 1][0]);
@@ -490,6 +492,15 @@ static void loc_save(void)                                       /* MAP_LOC_SAVE
 static int loc_same(void)                                        /* CHK_LOC */
 {
     return W.old_loc_x == M.loc_x && W.old_loc_y == M.loc_y && W.old_girl_x == M.girl_x && W.old_girl_y == M.girl_y;
+}
+
+/* The state part of MAP_STRAT (the view table part is view_redraw): the old location is the present one, the step timer is
+ * over. MUSYAE functions 1 (load), 4 (redraw; WWMUSYA 5 and 8) and 8 (map set) call it. Without the save, a blocked first step
+ * after the script moved the girl would put her back where she was before. */
+static void map_strat(void)
+{
+    loc_save();
+    t8_set(0);
 }
 
 /* DIR_AJAST: go round obstacles */
@@ -798,8 +809,8 @@ static int map_move(void)
         }
         if (!loc_same()) walking_cnt++;
         loc_save();
+        plat_frame();                                            /* show the step and read the pad, also on an event cell */
         if (W.chk1 == 7) { status = 1; break; }                  /* place event */
-        plat_frame();
     }
 out:
     fade_finish();
@@ -1320,8 +1331,7 @@ static void walk_call(int mode)
     default: return;
     }
     if (!M.map) { R_AX = 2; R_BX = R_CX = R_DX = R_SI = R_DI = R_BP = 0; return; }
-    t8_set(0);
-    st = map_move();
+    st = map_move();                                             /* the step timer runs on from the last step (MAP_MOVE) */
     M.time_left = t_left(W.t5_end);
     if (st == 2) M.time_left = 0;
     R_AX = (s16)st;
@@ -1343,7 +1353,7 @@ static void p_WWMUSYA(void)
         M.loc_x = (s16)R_CX; M.loc_y = (s16)R_DX;
         M.girl_x = (s16)R_SI; M.girl_y = (s16)R_DI;
         M.girl_dir = 0; M.girl_anm = 0; M.walk_mode = 0; M.anime_cnt = 0;
-        if (load_all((s16)R_BX, (u16)R_BP) == 0) view_redraw(1);
+        if (load_all((s16)R_BX, (u16)R_BP) == 0) { map_strat(); view_redraw(1); }
         R_AX = 0;
         break;
     case 2: M.time_day = (s16)R_BX; M.time_night = (s16)R_CX; R_AX = 0; break;       /* MUSYA_TIME */
@@ -1351,15 +1361,16 @@ static void p_WWMUSYA(void)
     case 4: map_efc((s16)R_BX); R_AX = 0; break;                /* MUSYA_EFC */
     case 5:                                                      /* MUSYA_RELOC */
         M.loc_x = (s16)R_BX; M.loc_y = (s16)R_CX; M.girl_x = (s16)R_DX; M.girl_y = (s16)R_SI;
+        map_strat();
         view_redraw((s16)R_DI == 2 ? 2 : 1);
         R_AX = 0;
         break;
     case 6: dirsl_open(); break;                                 /* MUSYA_MODE_RPG: MAP_RPG_MODE = WIDDIRSL_OPEN */
     case 7: dirsl_close(); break;                                /* MUSYA_MODE_NORMAL: MAP_NORMAL_MODE = WIDDIRSL_CLOSE */
-    case 8: view_redraw((s16)R_BX == 2 ? 2 : 1); break;          /* MUSYA_REDRAW */
+    case 8: map_strat(); view_redraw((s16)R_BX == 2 ? 2 : 1); break;   /* MUSYA_REDRAW */
     case 9: load_banks(); break;                                 /* MUSYA_RELOAD: after a battle the banks are read again */
     case 10:                                                     /* MUSYA_MAPSET */
-        if (load_all((s16)R_BX, (u16)R_CX) == 0) { M.anime_cnt = 0; }
+        if (load_all((s16)R_BX, (u16)R_CX) == 0) { M.anime_cnt = 0; map_strat(); }
         break;
     case 11: M.falls_len = (s16)R_BX; break;                     /* MUSYA_FALLS */
     case 12: M.girl_dir = (s16)R_BX & 3; break;                  /* MUSYA_GIRLDIR */
